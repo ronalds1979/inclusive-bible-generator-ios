@@ -26,6 +26,7 @@ enum VerseVideoMuxer {
   private static let videoBitrate: Int = 1_500_000
   private static let tailPaddingSeconds: Double = 0.30
   private static let minValidAudioBytes: UInt64 = 44
+  private static let maxAudioBytes: UInt64 = 50 * 1024 * 1024
   private static let minValidMp4Bytes: UInt64 = 1024
 
   enum MuxError: LocalizedError {
@@ -86,18 +87,26 @@ enum VerseVideoMuxer {
     DispatchQueue.global(qos: .userInitiated).async {
       let fm = FileManager.default
       let outURL = URL(fileURLWithPath: outputPath)
+      if let outAttrs = try? fm.attributesOfItem(atPath: outputPath),
+         (outAttrs[.type] as? FileAttributeType) == .typeSymbolicLink
+      {
+        completion(.failure(MuxError.writerFailed("Refusing to write MP4 through symbolic link.")))
+        return
+      }
       try? fm.removeItem(at: outURL)
 
       do {
         let imageURL = URL(fileURLWithPath: imagePath)
         let audioURL = URL(fileURLWithPath: audioPath)
 
+        // 🛡️ Sentinel: Reject symlinks and enforce strict byte bounds on both image and audio inputs
         guard let imgAttrs = try? fm.attributesOfItem(atPath: imagePath),
+              (imgAttrs[.type] as? FileAttributeType) != .typeSymbolicLink,
               let imgSize = imgAttrs[.size] as? UInt64,
               imgSize > 0,
               imgSize <= maxImageBytes
         else {
-          throw MuxError.invalidImage("Image file is missing, empty, or exceeds 20 MB.")
+          throw MuxError.invalidImage("Image file is missing, symlinked, empty, or exceeds 20 MB.")
         }
 
         let headerHandle = try FileHandle(forReadingFrom: imageURL)
@@ -108,10 +117,12 @@ enum VerseVideoMuxer {
         }
 
         guard let audioAttrs = try? fm.attributesOfItem(atPath: audioPath),
+              (audioAttrs[.type] as? FileAttributeType) != .typeSymbolicLink,
               let audioSize = audioAttrs[.size] as? UInt64,
-              audioSize > minValidAudioBytes
+              audioSize > minValidAudioBytes,
+              audioSize <= maxAudioBytes
         else {
-          throw MuxError.invalidAudio("Audio file is missing or empty.")
+          throw MuxError.invalidAudio("Audio file is missing, symlinked, empty, or exceeds 50 MB.")
         }
 
         let (cgImage, targetWidth, targetHeight) = try loadScaledOrientedImage(url: imageURL)

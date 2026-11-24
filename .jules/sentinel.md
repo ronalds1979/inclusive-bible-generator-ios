@@ -1,0 +1,4 @@
+## 2026-11-25 - Native Muxer Symlink/Size Bounds, Info.plist HTTPS Hardening & API Query Sanitization
+**Vulnerability:** `VerseVideoMuxer` on iOS checked `audioSize > 44` without an upper byte bound or symlink rejection, `Info.plist` included cleartext `http` in `LSApplicationQueriesSchemes`, `GetBibleAPI.fetchYouVersionBibles` interpolated `langPrefix` without a 2-letter ISO allowlist, and `cleanVerseText` did not strip Unicode Bidi override or C0/C1 control characters.
+**Learning:** Native platform channel file paths and external API response text cross trust boundaries independently of Flutter UI widgets and must enforce explicit file-type/size bounds and scheme/character allowlists.
+**Prevention:** Reject symlinks and oversized audio inputs in native Swift media handlers, restrict `LSApplicationQueriesSchemes` and `launchUrl` to `https`, validate `langPrefix` against `^[a-z]{2}$`, and strip Bidi/control code points in `cleanVerseText`.
