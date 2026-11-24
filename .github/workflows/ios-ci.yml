@@ -1,0 +1,63 @@
+name: iOS Build, Accessibility & XCTest CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-verify-and-build:
+    name: Flutter Tests, Native XCTest & Release iOS Build
+    runs-on: macos-15
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Dart & Flutter dependencies
+        run: flutter pub get
+
+      - name: Run Dart static analysis
+        run: flutter analyze --fatal-infos
+
+      - name: Run Dart unit, widget & WCAG/HIG accessibility tests
+        run: flutter test
+
+      - name: Install CocoaPods & build iOS Simulator bundle
+        run: |
+          flutter build ios --simulator --debug \
+            --dart-define=YOUVERSION_API_KEY=${{ secrets.YOUVERSION_API_KEY }}
+
+      - name: Run native Swift XCTest suite (RunnerTests)
+        run: |
+          SIM_ID=$(xcrun simctl list devices available | grep -m 1 "iPhone" | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
+          echo "Running XCTest on Simulator UDID: $SIM_ID"
+          xcodebuild test \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build unsigned Release iOS App Bundle
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=YOUVERSION_API_KEY=${{ secrets.YOUVERSION_API_KEY }}
+
+      - name: Upload Release Runner.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: InclusiveBible-iOS-Release-Unsigned
+          path: build/ios/iphoneos/Runner.app
+          retention-days: 14

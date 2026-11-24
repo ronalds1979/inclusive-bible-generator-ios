@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Bíblia Inclusiva";
+"NSPhotoLibraryUsageDescription" = "O Inclusive Bible Generator permite escolher uma foto personalizada da sua Fototeca para criar um cartão bíblico acessível.";
+"NSPhotoLibraryAddUsageDescription" = "O Inclusive Bible Generator salva suas imagens bíblicas acessíveis e vídeos narrados na Fototeca ao exportar ou compartilhar.";
+"NSMicrophoneUsageDescription" = "O Inclusive Bible Generator usa o microfone apenas quando você toca no botão de voz para falar uma referência bíblica sem usar as mãos.";
+"NSSpeechRecognitionUsageDescription" = "O Inclusive Bible Generator usa o reconhecimento de fala apenas quando você toca no botão de voz para converter sua referência bíblica falada em texto.";

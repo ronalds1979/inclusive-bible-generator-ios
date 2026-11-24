@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Inclusive Bible";
+"NSPhotoLibraryUsageDescription" = "Inclusive Bible Generator lets you pick a custom background photo from your Photos library to create an accessible Bible verse card.";
+"NSPhotoLibraryAddUsageDescription" = "Inclusive Bible Generator saves your accessible Bible verse graphics and narrated videos to your Photos library when you export or share.";
+"NSMicrophoneUsageDescription" = "Inclusive Bible Generator uses the microphone only when you tap the Voice-to-Verse button to speak a Bible reference hands-free.";
+"NSSpeechRecognitionUsageDescription" = "Inclusive Bible Generator uses speech recognition only when you tap the Voice-to-Verse button to convert your spoken Bible reference into text.";

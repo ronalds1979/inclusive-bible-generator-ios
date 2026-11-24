@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Accessibility Statement — Inclusive Bible Generator (iOS &amp; iPadOS)</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1f2328;
+      --muted: #4b5563;
+      --card: #f6f8fa;
+      --border: #d0d7de;
+      --accent: #0550ae;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --fg: #e6edf3;
+        --muted: #9ca3af;
+        --card: #161b22;
+        --border: #30363d;
+        --accent: #79c0ff;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.65;
+      font-size: 1rem;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--accent);
+      color: var(--bg);
+      padding: 0.65rem 1rem;
+      border-radius: 6px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .skip-link:focus {
+      left: 1rem;
+      top: 1rem;
+      z-index: 1000;
+    }
+    nav ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem 1.25rem;
+      list-style: none;
+      padding: 0;
+      margin: 0 0 1.5rem 0;
+    }
+    h1, h2, h3 { line-height: 1.25; }
+    .meta { color: var(--muted); font-size: 0.95rem; margin-bottom: 1.5rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+      margin: 1.25rem 0;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    a:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+    footer {
+      margin-top: 2.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header>
+    <nav aria-label="Document navigation">
+      <ul>
+        <li><a href="#en">English</a></li>
+        <li><a href="#es" lang="es">Español</a></li>
+        <li><a href="#pt-br" lang="pt-BR">Português (Brasil)</a></li>
+        <li><a href="privacy-policy.html">Privacy Policy</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <section id="en" lang="en">
+      <h1>Accessibility Statement</h1>
+      <p class="meta"><strong>Inclusive Bible Generator for iOS &amp; iPadOS</strong> (<code>com.ronalds1979.inclusivebible</code>)<br>
+      Last reviewed: November 24, 2026</p>
+
+      <div class="card">
+        <strong>Conformance Target:</strong> Inclusive Bible Generator for iPhone and iPad is designed and tested to conform with <strong>Apple Human Interface Guidelines (Accessibility)</strong>, <strong>WCAG 2.1 / 2.2 Level AA</strong>, European Standard <strong>EN 301 549 v3.2.1</strong> (Chapter 11 Non-Web Software &amp; Chapter 9 Web), and the <strong>European Accessibility Act (Directive (EU) 2019/882)</strong>.
+      </div>
+
+      <h2>Built-in iOS &amp; iPadOS Accessibility Features (EN 301 549 Clause 12.1.1)</h2>
+      <ul>
+        <li><strong>Automatic iOS Preference Support:</strong> Automatically honors iOS Increase Contrast, Dark/Light Appearance, Dynamic Type (200%+ Larger Accessibility Sizes), and Reduce Motion settings.</li>
+        <li><strong>VoiceOver &amp; Multilingual Semantics:</strong> Localized UI and semantics in English, Spanish, and Brazilian Portuguese, Rotor Headings navigation, live-region status announcements, custom VoiceOver Rotor Actions on the Verse Preview Card (<em>Move text up</em>, <em>Move text down</em>, <em>Center</em>), and passage language pronunciation tags.</li>
+        <li><strong>Voice Control, Switch Control &amp; Full Keyboard Access:</strong> Minimum 48&times;48 pt touch targets (exceeding Apple's 44&times;44 pt HIG guideline), visible focus rings, Arrow/Home keyboard repositioning without dragging, and direct Hex/RGB color entry.</li>
+        <li><strong>Color-Vision &amp; Low-Vision Tools:</strong> Real-pixel WCAG AA/AAA &amp; color-blindness (Protanopia, Deuteranopia, Tritanopia) contrast evaluation, built-in Vision Simulator, Color-Blind-Friendly status colors, Dyslexia-Friendly preset, and High-Contrast text backdrops.</li>
+        <li><strong>Audio, Captions &amp; Apple Vision Alt-Text:</strong> Adjustable-rate <code>AVSpeechSynthesizer</code> narration with live word-highlighted transcripts, persistent Stop Audio control, hands-free Apple Speech Voice-to-Verse dictation, and 100% offline Apple Vision photo Alt-Text generation.</li>
+      </ul>
+
+      <h2>Assessment Method &amp; Verification</h2>
+      <p>Conformance is evaluated through automated Flutter accessibility guideline checks (<code>iOSTapTargetGuideline</code>, <code>androidTapTargetGuideline</code>, <code>labeledTapTargetGuideline</code>, <code>textContrastGuideline</code>, 200% Dynamic Type scaling, and compact landscape reflow tests), native Swift <code>XCTest</code> verification, and manual inspection with Xcode Accessibility Inspector, VoiceOver, Voice Control, Switch Control, and external iPad/Bluetooth keyboards.</p>
+
+      <h2>Known Limitations</h2>
+      <ul>
+        <li>Voice-to-Verse dictation requires user permission for Microphone and Apple Speech Recognition. Manual reference selection and text input are always available as complete alternatives.</li>
+      </ul>
+
+      <h2>Feedback, Support &amp; Enforcement Procedure (EAA, EN 301 549 Clause 12.2 &amp; Spain RD 1112/2018)</h2>
+      <p>If you encounter an accessibility barrier or need documentation in an alternative format, please contact us:</p>
+      <ul>
+        <li><strong>Email:</strong> <a href="mailto:ronaldo.souza@gmail.com">ronaldo.souza@gmail.com</a> (no account required)</li>
+        <li><strong>Issue Tracker:</strong> <a href="https://github.com/ronalds1979/inclusive-bible-generator-ios/issues" rel="noopener noreferrer">GitHub Issues</a></li>
+      </ul>
+      <p>We aim to acknowledge accessibility feedback within 5 business days. If you are dissatisfied with our response, you may escalate your concern to the relevant national digital accessibility enforcement body in your EU Member State.</p>
+    </section>
+
+    <hr>
+
+    <section id="es" lang="es">
+      <h2>Declaración de Accesibilidad (Español)</h2>
+      <p><strong>Inclusive Bible Generator para iOS y iPadOS</strong> está diseñado para cumplir con las guías de accesibilidad de Apple (HIG), <strong>WCAG 2.1 / 2.2 Nivel AA</strong>, la norma europea <strong>EN 301 549</strong>, la <strong>Ley Europea de Accesibilidad (Directiva (UE) 2019/882)</strong> y el <strong>Real Decreto 1112/2018</strong>. Respeta automáticamente Aumentar Contraste, Reducir Movimiento, Texto Dinámico al 200%+, VoiceOver, Control por Voz, Control por Botón y Acceso Total con Teclado, simulador de daltonismo, dictado por voz con Apple Speech, transcripción de audio palabra por palabra y descripción de imágenes sin conexión con Apple Vision.</p>
+      <p><strong>Contacto y reclamaciones:</strong> Escribe a <a href="mailto:ronaldo.souza@gmail.com">ronaldo.souza@gmail.com</a> o abre una incidencia en <a href="https://github.com/ronalds1979/inclusive-bible-generator-ios/issues" rel="noopener noreferrer">GitHub</a> (respuesta en un máximo de 5 días laborables).</p>
+    </section>
+
+    <hr>
+
+    <section id="pt-br" lang="pt-BR">
+      <h2>Declaração de Acessibilidade (Português — Brasil)</h2>
+      <p>O <strong>Inclusive Bible Generator para iOS e iPadOS</strong> foi projetado para atender às diretrizes de acessibilidade da Apple (HIG), <strong>WCAG 2.1 / 2.2 Nível AA</strong>, à norma europeia <strong>EN 301 549</strong> e à <strong>Lei Europeia de Acessibilidade (Diretiva (UE) 2019/882)</strong>. O aplicativo respeita automaticamente Aumentar Contraste, Reduzir Movimento, Fonte Dinâmica em 200%+, VoiceOver, Controle por Voz, Controle Assistivo e Acesso Completo por Teclado, simulador de daltonismo, ditado por voz com Apple Speech, transcrição sincronizada ao vivo e geração offline de Alt-Text com Apple Vision.</p>
+      <p><strong>Feedback e suporte:</strong> Envie um e-mail para <a href="mailto:ronaldo.souza@gmail.com">ronaldo.souza@gmail.com</a> ou abra uma issue no <a href="https://github.com/ronalds1979/inclusive-bible-generator-ios/issues" rel="noopener noreferrer">GitHub</a> (resposta em até 5 dias úteis).</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Inclusive Bible Generator (iOS &amp; iPadOS) — <a href="privacy-policy.html">Privacy Policy</a></p>
+  </footer>
+</body>
+</html>

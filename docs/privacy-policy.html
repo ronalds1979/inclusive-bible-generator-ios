@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy — Inclusive Bible Generator (iOS &amp; iPadOS)</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1f2328;
+      --muted: #4b5563;
+      --card: #f6f8fa;
+      --border: #d0d7de;
+      --accent: #0550ae;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --fg: #e6edf3;
+        --muted: #9ca3af;
+        --card: #161b22;
+        --border: #30363d;
+        --accent: #79c0ff;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.65;
+      font-size: 1rem;
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--accent);
+      color: var(--bg);
+      padding: 0.65rem 1rem;
+      border-radius: 6px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .skip-link:focus {
+      left: 1rem;
+      top: 1rem;
+      z-index: 1000;
+    }
+    h1, h2 { line-height: 1.25; }
+    .meta { color: var(--muted); font-size: 0.95rem; margin-bottom: 1.5rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+      margin: 1.25rem 0;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    a:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <main id="main-content" tabindex="-1">
+    <h1>Privacy Policy</h1>
+    <p class="meta"><strong>Inclusive Bible Generator for iOS &amp; iPadOS</strong> (<code>com.ronalds1979.inclusivebible</code>)<br>
+    Effective Date: November 24, 2026</p>
+
+    <section class="card" aria-label="Privacy summary">
+      <strong>Summary:</strong> Inclusive Bible Generator does not collect, track, sell, or share personal data (Apple App Store Privacy Label: <em>Data Not Collected</em>). All Bible graphics, Alt-Text, captions, transcripts, contrast checks, Text-to-Speech (TTS) audio, MP4 video muxing, and optional Apple Vision image descriptions run locally on your iPhone or iPad.
+    </section>
+
+    <h2>1. Information We Do Not Collect</h2>
+    <p>The developer of Inclusive Bible Generator does not operate backend servers and does not collect, track, or store your personal information, usage analytics, advertising identifiers (IDFA), or generated content. Tracking is disabled in the app's Apple Privacy Manifest (<code>NSPrivacyTracking = false</code>).</p>
+
+    <h2>2. Locally Stored Preferences &amp; Keychain</h2>
+    <p>Your preferred Bible version per language (<code>preferred_bible_versions.json</code>), typography style settings (<code>typography_style.json</code>), and optional accessibility or advanced feature toggles (<code>advanced_features.json</code>) are stored exclusively inside your device's local app sandbox. If you optionally configure a personal API key, it is stored locally in the iOS Keychain and never transmitted to the developer.</p>
+
+    <h2>3. Photos, Voice Input, Apple Vision &amp; Audio</h2>
+    <ul>
+      <li><strong>Photos Library Access:</strong> If you pick a custom background image from your Photos library, the selected image is read locally to render your verse graphic, sample WCAG contrast, and optionally generate an on-device Alt-Text description. Generated graphics and narrated MP4 videos are saved to your Photos library only when you export or share.</li>
+      <li><strong>On-Device Apple Vision (Optional):</strong> Enabling <em>On-Device Alt-Text (Apple Vision)</em> uses Apple's built-in <code>Vision</code> and <code>CoreGraphics</code> frameworks to describe your background photo 100% locally on your iPhone or iPad. Neither your photo nor the generated description ever leaves your device.</li>
+      <li><strong>Voice-to-Verse Input (Optional):</strong> When you tap the microphone button to speak a Bible reference, Apple's <code>SFSpeechRecognizer</code> processes your spoken reference only while the listening alert is active and returns the recognized reference text to the app.</li>
+      <li><strong>Export &amp; Sharing:</strong> Generated images, narrated MP4 videos, and optional prompts shared via <em>Continue in Gemini App</em> are shared via the system iOS Share Sheet only when you explicitly tap a share or open action.</li>
+    </ul>
+
+    <h2>4. Third-Party Scripture Services</h2>
+    <p>When the app fetches the Verse of the Day on startup or when you search or look up Scripture passages online, your device communicates directly over HTTPS with:</p>
+    <ul>
+      <li><strong>Bible Text &amp; Search Services (YouVersion Platform / Bolls.life / GetBible v2):</strong> Used solely to retrieve the requested Bible books, translations, passages, keyword searches, and Verse of the Day.</li>
+      <li><strong>Continue in Gemini App (Optional):</strong> Only used if you enable the toggle and explicitly tap <em>Share to Gemini</em> or <em>Copy &amp; Open Gemini</em>, handing a prompt to your own Gemini app or <a href="https://gemini.google.com/app" rel="noopener noreferrer">gemini.google.com</a>, governed by <a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google's Privacy Policy</a>.</li>
+    </ul>
+
+    <h2>5. Children's Privacy</h2>
+    <p>Inclusive Bible Generator is rated 4+ and does not knowingly collect any personal information from anyone, including children under 13.</p>
+
+    <h2>6. Changes to This Policy</h2>
+    <p>We may update this Privacy Policy from time to time. Any changes will be posted on this page with an updated effective date.</p>
+
+    <h2>7. Accessibility &amp; Contact</h2>
+    <p>Read our <a href="accessibility-statement.html">Accessibility Statement (WCAG / EN 301 549 / EAA / Apple HIG)</a>. If you have privacy or accessibility questions, contact us at <a href="mailto:ronaldo.souza@gmail.com">ronaldo.souza@gmail.com</a> or open an issue on the
+    <a href="https://github.com/ronalds1979/inclusive-bible-generator-ios" rel="noopener noreferrer">Inclusive Bible Generator iOS GitHub repository</a>.</p>
+  </main>
+  <footer style="margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.92rem;">
+    <a href="accessibility-statement.html">Accessibility Statement</a>
+  </footer>
+</body>
+</html>
