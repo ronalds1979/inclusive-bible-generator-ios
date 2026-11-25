@@ -66,6 +66,10 @@ class MediaExportService {
     required String imagePath,
     required String audioPath,
     required String outputPath,
+    String? accessibilityDescription,
+    String? title,
+    String? languageCode,
+    String? spokenCaption,
   }) async {
     if (_muxVideoOverride != null) {
       return _muxVideoOverride(
@@ -84,6 +88,14 @@ class MediaExportService {
           'imagePath': imagePath,
           'audioPath': audioPath,
           'outputPath': outputPath,
+          if (accessibilityDescription != null &&
+              accessibilityDescription.trim().isNotEmpty)
+            'accessibilityDescription': accessibilityDescription.trim(),
+          if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+          if (languageCode != null && languageCode.trim().isNotEmpty)
+            'languageCode': languageCode.trim(),
+          if (spokenCaption != null && spokenCaption.trim().isNotEmpty)
+            'spokenCaption': spokenCaption.trim(),
         },
       );
       return result;
@@ -108,6 +120,10 @@ class MediaExportService {
     required Directory tempDir,
     String? audioPath,
     int? timestamp,
+    String? accessibilityDescription,
+    String? title,
+    String? languageCode,
+    String? spokenCaption,
   }) async {
     if (audioPath != null) {
       final File audioFile = File(audioPath);
@@ -119,6 +135,10 @@ class MediaExportService {
           imagePath: imagePath,
           audioPath: audioPath,
           outputPath: videoPath,
+          accessibilityDescription: accessibilityDescription,
+          title: title,
+          languageCode: languageCode,
+          spokenCaption: spokenCaption,
         );
         if (muxedPath != null) {
           final File videoFile = File(muxedPath);
@@ -148,6 +168,11 @@ class MediaExportService {
     required GlobalKey boundaryKey,
     required String altText,
     required String caption,
+    String? shareMessageOverride,
+    String? referenceTitle,
+    String? languageCode,
+    String? spokenCaption,
+    bool copyAltTextToClipboard = false,
     String? audioPath,
     ui.Rect? sharePositionOrigin,
   }) async {
@@ -187,14 +212,26 @@ class MediaExportService {
         await Gal.putImage(imgFile.path, album: 'Inclusive Bible');
       }
 
+      if (copyAltTextToClipboard && altText.trim().isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: altText.trim()));
+      }
+
       final List<XFile> filesToShare = await buildShareFiles(
         imagePath: imgFile.path,
         tempDir: tempDir,
         audioPath: audioPath,
         timestamp: timestamp,
+        accessibilityDescription: altText,
+        title: referenceTitle,
+        languageCode: languageCode,
+        spokenCaption: spokenCaption,
       );
 
-      final String shareText = "$altText\n\n$caption";
+      final String shareText =
+          (shareMessageOverride != null &&
+              shareMessageOverride.trim().isNotEmpty)
+          ? shareMessageOverride.trim()
+          : (copyAltTextToClipboard ? caption : "$altText\n\n$caption");
       if (_shareFilesOverride != null) {
         await _shareFilesOverride(filesToShare, shareText);
       } else {

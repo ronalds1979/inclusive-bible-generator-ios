@@ -153,6 +153,20 @@ void main() {
 
       expect(verseWidget().style?.fontFamily, equals('Lora'));
       expect(find.byType(BackdropFilter), findsNothing);
+
+      // Update to bundled AtkinsonHyperlegible, Lexend, and Soft Scrim radial backdrop
+      styleNotifier.value = styleNotifier.value.copyWith(
+        fontFamily: VerseFontFamily.atkinsonHyperlegible,
+        backdrop: VerseTextBackdrop.scrim,
+      );
+      await tester.pump();
+      expect(verseWidget().style?.fontFamily, equals('AtkinsonHyperlegible'));
+
+      styleNotifier.value = styleNotifier.value.copyWith(
+        fontFamily: VerseFontFamily.lexend,
+      );
+      await tester.pump();
+      expect(verseWidget().style?.fontFamily, equals('Lexend'));
     },
   );
 

@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:app/getbible_api.dart';
 import 'package:app/main.dart';
+import 'package:app/services/builtin_background_descriptions.dart';
 import 'package:app/services/contrast_sampler.dart';
 import 'package:app/services/voice_verse_service.dart';
 import 'package:app/widgets/vision_simulation.dart';
@@ -89,6 +91,57 @@ void main() {
       );
       expect(bestForBlack.yOffset, equals(-110.0));
       expect(bestForBlack.ratio, closeTo(21.0, 0.1));
+    });
+
+    test('worstCaseFootprintLuminance catches localized bright hotspot inside 6x6 grid', () {
+      // 6x6 image: dark everywhere except cell (row 2, col 3) in the center text footprint
+      final Uint8List rgba = Uint8List(6 * 6 * 4);
+      for (int i = 0; i < 36; i++) {
+        rgba[i * 4 + 3] = 255;
+      }
+      final int hotspotIdx = (2 * 6 + 3) * 4;
+      rgba[hotspotIdx] = 250;
+      rgba[hotspotIdx + 1] = 250;
+      rgba[hotspotIdx + 2] = 250;
+
+      final profile = ContrastSampler.profileFromRgba(
+        rgbaBytes: rgba,
+        width: 6,
+        height: 6,
+      );
+      final double footprintWorstForWhite = profile.worstCaseFootprintLuminance(
+        yOffset: 0.0,
+        fgLuminance: 1.0,
+      );
+      expect(footprintWorstForWhite, greaterThan(0.90));
+    });
+  });
+
+  group('BuiltInBackgroundDescriptions coverage tests', () {
+    test('provides trilingual scene descriptions for every bundled background asset', () {
+      final Directory bgDir = Directory('assets/backgrounds');
+      expect(bgDir.existsSync(), isTrue);
+      final List<String> files = bgDir
+          .listSync()
+          .whereType<File>()
+          .map((f) => f.uri.pathSegments.last)
+          .where((name) => !name.startsWith('.'))
+          .toList();
+      expect(files, isNotEmpty);
+      for (final String fileName in files) {
+        for (final String lang in const ['en', 'pt-BR', 'es']) {
+          final String? desc = BuiltInBackgroundDescriptions.lookup(
+            lang,
+            fileName,
+          );
+          expect(
+            desc,
+            isNotNull,
+            reason: 'Missing $lang description for $fileName',
+          );
+          expect(desc!.trim(), isNotEmpty);
+        }
+      }
     });
   });
 
@@ -311,6 +364,70 @@ void main() {
         expect(find.text('3'), findsOneWidget);
         expect(find.text('16'), findsOneWidget);
         expect(find.textContaining('John 3:16'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'Quick-jump chapter/verse grid, collapsible preview bar, and curated Alt-Text work',
+      (WidgetTester tester) async {
+        tester.platformDispatcher.localeTestValue = const Locale('en', 'US');
+        await tester.binding.setSurfaceSize(const Size(393, 852));
+        addTearDown(() {
+          tester.platformDispatcher.clearLocaleTestValue();
+          tester.binding.setSurfaceSize(null);
+        });
+
+        await tester.runAsync(() async {
+          await tester.pumpWidget(const MyApp());
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        await tester.pumpAndSettle();
+
+        // Collapse and re-expand the pinned preview bar on portrait iPhone viewport
+        final Finder collapseBtn = find.byTooltip('Collapse preview');
+        expect(collapseBtn, findsOneWidget);
+        await tester.tap(collapseBtn);
+        await tester.pumpAndSettle();
+        final Finder expandBarBtn = find.byTooltip('Expand');
+        expect(expandBarBtn, findsOneWidget);
+        await tester.tap(expandBarBtn);
+        await tester.pumpAndSettle();
+
+        // Open 2-tap Quick-Jump Chapter & Verse grid and jump to Psalms 8:4
+        final Finder gridBtn = find.byTooltip('Jump to chapter or verse grid');
+        await tester.ensureVisible(gridBtn);
+        await tester.tap(gridBtn);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Jump to Chapter & Verse'), findsOneWidget);
+
+        final Finder ch8 = find.widgetWithText(OutlinedButton, '8');
+        await tester.ensureVisible(ch8);
+        await tester.tap(ch8);
+        await tester.pumpAndSettle();
+
+        final Finder v4 = find.widgetWithText(OutlinedButton, '4');
+        await tester.ensureVisible(v4);
+        await tester.tap(v4);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Psalms 8:4'), findsWidgets);
+
+        // Verify Step 4 uses curated scene description without square-bracket meta tags
+        final textFields = find.byType(TextField);
+        await tester.enterText(textFields.first, 'Psalm 23:4');
+        await tester.enterText(
+          textFields.at(1),
+          'Even though I walk through the darkest valley.',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Audio & Text'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('[Image description:'), findsNothing);
+        expect(
+          find.textContaining('Warm rustic wooden table'),
+          findsWidgets,
+        );
+        expect(find.text('Share Format'), findsOneWidget);
       },
     );
   });

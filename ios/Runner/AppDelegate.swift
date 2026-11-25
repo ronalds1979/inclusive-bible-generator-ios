@@ -108,10 +108,18 @@ import UIKit
           )
           return
         }
+        let accessibilityDescription = args["accessibilityDescription"] as? String
+        let title = args["title"] as? String
+        let languageCode = args["languageCode"] as? String
+        let spokenCaption = args["spokenCaption"] as? String
         VerseVideoMuxer.muxImageAndAudio(
           imagePath: imagePath,
           audioPath: audioPath,
-          outputPath: outputPath
+          outputPath: outputPath,
+          accessibilityDescription: accessibilityDescription,
+          title: title,
+          languageCode: languageCode,
+          spokenCaption: spokenCaption
         ) { muxResult in
           DispatchQueue.main.async {
             switch muxResult {
@@ -144,6 +152,25 @@ import UIKit
         return
       }
       self.ttsExporter.handle(call, result: result)
+    }
+
+    // 5. iOS System Accessibility Traits Query (Differentiate Without Color / Darker Colors / VoiceOver)
+    let a11yChannel = FlutterMethodChannel(
+      name: "com.ronalds1979.inclusivebible/accessibility",
+      binaryMessenger: messenger
+    )
+    a11yChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "getSystemAccessibilitySettings":
+        result([
+          "differentiateWithoutColor": UIAccessibility.shouldDifferentiateWithoutColor,
+          "darkerSystemColors": UIAccessibility.isDarkerSystemColorsEnabled,
+          "boldText": UIAccessibility.isBoldTextEnabled,
+          "voiceOverRunning": UIAccessibility.isVoiceOverRunning,
+        ])
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
   }
 }

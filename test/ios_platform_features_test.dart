@@ -287,8 +287,14 @@ void main() {
           );
           expect(find.text('On-Device Alt-Text (Gemini Nano)'), findsNothing);
 
-          await tester.tap(find.text('On-Device Alt-Text (Apple Vision)'));
-          await tester.pumpAndSettle();
+          // On iOS, On-Device Alt-Text (Apple Vision) defaults to enabled (true) out of the box
+          final SwitchListTile visionSwitch = tester.widget<SwitchListTile>(
+            find.widgetWithText(
+              SwitchListTile,
+              'On-Device Alt-Text (Apple Vision)',
+            ),
+          );
+          expect(visionSwitch.value, isTrue);
           await tester.tap(find.text('Close'));
           await tester.pumpAndSettle();
 

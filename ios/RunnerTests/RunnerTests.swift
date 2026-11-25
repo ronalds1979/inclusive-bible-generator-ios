@@ -54,4 +54,29 @@ final class RunnerTests: XCTestCase {
     XCTAssertTrue(pt.contains("horizonte"))
     XCTAssertTrue(es.contains("horizonte"))
   }
+
+  func testVideoMuxerBuildsQuickTimeAccessibilityMetadata() {
+    let items = VerseVideoMuxer.makeAccessibilityMetadata(
+      description: "Warm rustic wooden table with bread. Text on image: \"The Lord is my shepherd.\" — Psalm 23:1.",
+      title: "Psalm 23:1",
+      languageCode: "en_US"
+    )
+
+    XCTAssertEqual(items.count, 3)
+    let identifiers = Set(items.compactMap(\.identifier))
+    XCTAssertTrue(identifiers.contains(.quickTimeMetadataAccessibilityDescription))
+    XCTAssertTrue(identifiers.contains(.commonIdentifierTitle))
+    XCTAssertTrue(identifiers.contains(.commonIdentifierDescription))
+  }
+
+  func testVideoMuxerSplitsTimedCaptionSegments() {
+    let longScript =
+      "Psalm 23:1-2 — The Lord is my shepherd; I shall not want. He makes me lie down in green pastures, and leads me beside quiet waters."
+    let cues = VerseVideoMuxer.splitCaptionSegments(caption: longScript, totalDuration: 8.0)
+
+    XCTAssertGreaterThanOrEqual(cues.count, 2)
+    let totalCueDuration = cues.reduce(0.0) { $0 + $1.duration }
+    XCTAssertEqual(totalCueDuration, 8.0, accuracy: 0.01)
+    XCTAssertEqual(cues.first?.start ?? -1.0, 0.0, accuracy: 0.001)
+  }
 }

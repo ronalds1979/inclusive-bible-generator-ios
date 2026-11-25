@@ -14,6 +14,8 @@ final class VoiceVerseRecognizer: NSObject {
 
   private static let silenceEndpointSeconds: TimeInterval = 1.65
   private static let maxListenSeconds: TimeInterval = 9.0
+  private static let partialUpdateThrottleSeconds: TimeInterval = 0.35
+  private static let voiceOverAnnouncementFallbackSeconds: TimeInterval = 1.40
 
   private let audioEngine = AVAudioEngine()
   private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -23,6 +25,9 @@ final class VoiceVerseRecognizer: NSObject {
   private var latestCandidates: [String] = []
   private var silenceTimer: Timer?
   private var maxDurationTimer: Timer?
+  private var voiceOverStartFallbackTimer: Timer?
+  private var announcementObserver: NSObjectProtocol?
+  private var lastPartialUpdateTime: TimeInterval = 0
   private weak var listeningAlert: UIAlertController?
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -124,7 +129,15 @@ final class VoiceVerseRecognizer: NSObject {
     pendingResult = result
     pendingReturnList = returnList
     latestCandidates = []
+    lastPartialUpdateTime = 0
 
+    presentListeningSheet(locale: normalizedLocale, prompt: prompt) { [weak self] in
+      guard let self = self, self.pendingResult != nil else { return }
+      self.startAudioEngineCapture(speechRecognizer: speechRecognizer)
+    }
+  }
+
+  private func startAudioEngineCapture(speechRecognizer: SFSpeechRecognizer) {
     do {
       let audioSession = AVAudioSession.sharedInstance()
       try audioSession.setCategory(
@@ -150,8 +163,7 @@ final class VoiceVerseRecognizer: NSObject {
 
       audioEngine.prepare()
       try audioEngine.start()
-
-      presentListeningSheet(locale: normalizedLocale, prompt: prompt)
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
       maxDurationTimer = Timer.scheduledTimer(
         withTimeInterval: Self.maxListenSeconds,
@@ -168,7 +180,13 @@ final class VoiceVerseRecognizer: NSObject {
             let candidates = Self.extractCandidates(from: speechResult)
             if !candidates.isEmpty {
               self.latestCandidates = candidates
-              self.listeningAlert?.message = candidates.first
+              let now = ProcessInfo.processInfo.systemUptime
+              if speechResult.isFinal ||
+                (now - self.lastPartialUpdateTime) >= Self.partialUpdateThrottleSeconds
+              {
+                self.lastPartialUpdateTime = now
+                self.listeningAlert?.message = candidates.first
+              }
               self.resetSilenceEndpointTimer()
             }
             if speechResult.isFinal {
@@ -211,8 +229,15 @@ final class VoiceVerseRecognizer: NSObject {
     return out
   }
 
-  private func presentListeningSheet(locale: String, prompt: String) {
-    guard let presenter = Self.topViewController() else { return }
+  private func presentListeningSheet(
+    locale: String,
+    prompt: String,
+    onReadyToCapture: @escaping () -> Void
+  ) {
+    guard let presenter = Self.topViewController() else {
+      onReadyToCapture()
+      return
+    }
 
     let langPrefix = String(locale.prefix(2)).lowercased()
     let title: String
@@ -259,12 +284,47 @@ final class VoiceVerseRecognizer: NSObject {
     )
 
     listeningAlert = alert
-    presenter.present(alert, animated: !UIAccessibility.isReduceMotionEnabled) {
-      UIAccessibility.post(notification: .announcement, argument: title)
+    presenter.present(alert, animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
+      guard let self = self else { return }
+      if UIAccessibility.isVoiceOverRunning {
+        var didStartCapture = false
+        let startCaptureOnce = { [weak self] in
+          guard !didStartCapture else { return }
+          didStartCapture = true
+          self?.clearVoiceOverAnnouncementWait()
+          onReadyToCapture()
+        }
+        self.announcementObserver = NotificationCenter.default.addObserver(
+          forName: UIAccessibility.announcementDidFinishNotification,
+          object: nil,
+          queue: .main
+        ) { _ in
+          startCaptureOnce()
+        }
+        self.voiceOverStartFallbackTimer = Timer.scheduledTimer(
+          withTimeInterval: Self.voiceOverAnnouncementFallbackSeconds,
+          repeats: false
+        ) { _ in
+          startCaptureOnce()
+        }
+        UIAccessibility.post(notification: .announcement, argument: title)
+      } else {
+        onReadyToCapture()
+      }
+    }
+  }
+
+  private func clearVoiceOverAnnouncementWait() {
+    voiceOverStartFallbackTimer?.invalidate()
+    voiceOverStartFallbackTimer = nil
+    if let observer = announcementObserver {
+      NotificationCenter.default.removeObserver(observer)
+      announcementObserver = nil
     }
   }
 
   private func finishSession(deliverCandidates: [String]) {
+    clearVoiceOverAnnouncementWait()
     silenceTimer?.invalidate()
     silenceTimer = nil
     maxDurationTimer?.invalidate()

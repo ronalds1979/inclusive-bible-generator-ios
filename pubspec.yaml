@@ -69,3 +69,23 @@ flutter:
         - asset: assets/fonts/Montserrat-BoldItalic.ttf
           weight: 700
           style: italic
+    - family: AtkinsonHyperlegible
+      fonts:
+        - asset: assets/fonts/AtkinsonHyperlegible-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/AtkinsonHyperlegible-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/AtkinsonHyperlegible-Italic.ttf
+          weight: 400
+          style: italic
+        - asset: assets/fonts/AtkinsonHyperlegible-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: Lexend
+      fonts:
+        - asset: assets/fonts/Lexend-Variable.ttf
+          weight: 400
+        - asset: assets/fonts/Lexend-Variable.ttf
+          weight: 600
+        - asset: assets/fonts/Lexend-Variable.ttf
+          weight: 700

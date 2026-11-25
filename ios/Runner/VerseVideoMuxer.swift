@@ -78,10 +78,126 @@ enum VerseVideoMuxer {
     return false
   }
 
+  static func makeAccessibilityMetadata(
+    description: String?,
+    title: String?,
+    languageCode: String?
+  ) -> [AVMetadataItem] {
+    var items: [AVMetadataItem] = []
+    let normalizedLocale: Locale? = {
+      guard let raw = languageCode?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty
+      else { return nil }
+      return Locale(identifier: raw.replacingOccurrences(of: "_", with: "-"))
+    }()
+
+    if let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !cleanTitle.isEmpty
+    {
+      let titleItem = AVMutableMetadataItem()
+      titleItem.identifier = .commonIdentifierTitle
+      titleItem.value = cleanTitle as NSString
+      titleItem.dataType = kCMMetadataBaseDataType_UTF8 as String
+      if let normalizedLocale = normalizedLocale {
+        titleItem.locale = normalizedLocale
+      }
+      items.append(titleItem)
+    }
+
+    if let cleanDesc = description?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !cleanDesc.isEmpty
+    {
+      let a11yItem = AVMutableMetadataItem()
+      a11yItem.identifier = .quickTimeMetadataAccessibilityDescription
+      a11yItem.value = cleanDesc as NSString
+      a11yItem.dataType = kCMMetadataBaseDataType_UTF8 as String
+      if let normalizedLocale = normalizedLocale {
+        a11yItem.locale = normalizedLocale
+      }
+      items.append(a11yItem)
+
+      let descItem = AVMutableMetadataItem()
+      descItem.identifier = .commonIdentifierDescription
+      descItem.value = cleanDesc as NSString
+      descItem.dataType = kCMMetadataBaseDataType_UTF8 as String
+      if let normalizedLocale = normalizedLocale {
+        descItem.locale = normalizedLocale
+      }
+      items.append(descItem)
+    }
+
+    return items
+  }
+
+  /// Splits a spoken verse transcript into proportional timed caption cues across `totalDuration`.
+  static func splitCaptionSegments(
+    caption: String?,
+    totalDuration: Double
+  ) -> [(start: Double, duration: Double, text: String)] {
+    guard let raw = caption?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty,
+          totalDuration > 0.05
+    else {
+      return []
+    }
+
+    let words = raw.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard !words.isEmpty else { return [] }
+
+    var chunks: [String] = []
+    var current = ""
+    for word in words {
+      let candidate = current.isEmpty ? word : "\(current) \(word)"
+      if candidate.count > 68 && !current.isEmpty {
+        chunks.append(current)
+        current = word
+      } else {
+        current = candidate
+      }
+    }
+    if !current.isEmpty {
+      chunks.append(current)
+    }
+
+    let totalChars = max(1, chunks.reduce(0) { $0 + $1.count })
+    var cursor: Double = 0.0
+    var segments: [(start: Double, duration: Double, text: String)] = []
+    for (idx, chunk) in chunks.enumerated() {
+      let isLast = idx == chunks.count - 1
+      let dur = isLast
+        ? max(0.05, totalDuration - cursor)
+        : max(0.10, totalDuration * (Double(chunk.count) / Double(totalChars)))
+      segments.append((start: cursor, duration: dur, text: chunk))
+      cursor += dur
+    }
+    return segments
+  }
+
+  private static func makeTimedCaptionFormatDescription() -> CMFormatDescription? {
+    let spec: [String: Any] = [
+      kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String:
+        AVMetadataIdentifier.commonIdentifierDescription.rawValue,
+      kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType as String:
+        kCMMetadataBaseDataType_UTF8 as String,
+    ]
+    var descOut: CMFormatDescription?
+    let status = CMMetadataFormatDescriptionCreateWithMetadataSpecifications(
+      allocator: kCFAllocatorDefault,
+      metadataType: kCMMetadataFormatType_Boxed,
+      metadataSpecifications: [spec] as CFArray,
+      formatDescriptionOut: &descOut
+    )
+    return status == noErr ? descOut : nil
+  }
+
   static func muxImageAndAudio(
     imagePath: String,
     audioPath: String,
     outputPath: String,
+    accessibilityDescription: String? = nil,
+    title: String? = nil,
+    languageCode: String? = nil,
+    spokenCaption: String? = nil,
     completion: @escaping (Result<String, Error>) -> Void
   ) {
     DispatchQueue.global(qos: .userInitiated).async {
@@ -126,11 +242,6 @@ enum VerseVideoMuxer {
         }
 
         let (cgImage, targetWidth, targetHeight) = try loadScaledOrientedImage(url: imageURL)
-        let pixelBuffer = try makePixelBuffer(
-          from: cgImage,
-          width: targetWidth,
-          height: targetHeight
-        )
 
         let audioAsset = AVURLAsset(url: audioURL)
         let audioTracks = audioAsset.tracks(withMediaType: .audio)
@@ -165,6 +276,14 @@ enum VerseVideoMuxer {
         assetReader.add(audioReaderOutput)
 
         let writer = try AVAssetWriter(outputURL: outURL, fileType: .mp4)
+        let metadataItems = makeAccessibilityMetadata(
+          description: accessibilityDescription,
+          title: title,
+          languageCode: languageCode
+        )
+        if !metadataItems.isEmpty {
+          writer.metadata = metadataItems
+        }
         let videoSettings: [String: Any] = [
           AVVideoCodecKey: AVVideoCodecType.h264,
           AVVideoWidthKey: targetWidth,
@@ -224,6 +343,26 @@ enum VerseVideoMuxer {
         }
         writer.add(audioInput)
 
+        let captionCues = splitCaptionSegments(
+          caption: spokenCaption,
+          totalDuration: totalDurationSec
+        )
+        var timedMetadataAdaptor: AVAssetWriterInputMetadataAdaptor?
+        var timedMetadataInput: AVAssetWriterInput?
+        if !captionCues.isEmpty, let metaFormat = makeTimedCaptionFormatDescription() {
+          let metaInput = AVAssetWriterInput(
+            mediaType: .metadata,
+            outputSettings: nil,
+            sourceFormatHint: metaFormat
+          )
+          metaInput.expectsMediaDataInRealTime = false
+          if writer.canAdd(metaInput) {
+            writer.add(metaInput)
+            timedMetadataInput = metaInput
+            timedMetadataAdaptor = AVAssetWriterInputMetadataAdaptor(assetWriterInput: metaInput)
+          }
+        }
+
         guard assetReader.startReading() else {
           throw MuxError.invalidAudio(
             assetReader.error?.localizedDescription ?? "Failed to start reading audio file."
@@ -235,6 +374,31 @@ enum VerseVideoMuxer {
           )
         }
         writer.startSession(atSourceTime: .zero)
+
+        if let metaAdaptor = timedMetadataAdaptor, let metaInput = timedMetadataInput {
+          let normalizedLocale: Locale? = {
+            guard let raw = languageCode?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty
+            else { return nil }
+            return Locale(identifier: raw.replacingOccurrences(of: "_", with: "-"))
+          }()
+          for cue in captionCues where metaInput.isReadyForMoreMediaData {
+            let item = AVMutableMetadataItem()
+            item.identifier = .commonIdentifierDescription
+            item.value = cue.text as NSString
+            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            if let normalizedLocale = normalizedLocale {
+              item.locale = normalizedLocale
+            }
+            let range = CMTimeRange(
+              start: CMTime(seconds: cue.start, preferredTimescale: 600),
+              duration: CMTime(seconds: cue.duration, preferredTimescale: 600)
+            )
+            let group = AVTimedMetadataGroup(items: [item], timeRange: range)
+            _ = metaAdaptor.append(group)
+          }
+          metaInput.markAsFinished()
+        }
 
         let dispatchGroup = DispatchGroup()
         var videoWriteError: Error?
@@ -249,8 +413,24 @@ enum VerseVideoMuxer {
               dispatchGroup.leave()
               return
             }
+            let progress = Double(frameIndex) / Double(max(1, totalFrames - 1))
+            let frameBuffer: CVPixelBuffer
+            do {
+              frameBuffer = try makePixelBuffer(
+                from: cgImage,
+                pool: adaptor.pixelBufferPool,
+                width: targetWidth,
+                height: targetHeight,
+                progress: progress
+              )
+            } catch {
+              videoWriteError = error
+              videoInput.markAsFinished()
+              dispatchGroup.leave()
+              return
+            }
             let pts = CMTime(value: CMTimeValue(frameIndex), timescale: videoFps)
-            if !adaptor.append(pixelBuffer, withPresentationTime: pts) {
+            if !adaptor.append(frameBuffer, withPresentationTime: pts) {
               videoWriteError = writer.error ?? MuxError.writerFailed("Failed appending video frame.")
               videoInput.markAsFinished()
               dispatchGroup.leave()
@@ -354,22 +534,29 @@ enum VerseVideoMuxer {
 
   private static func makePixelBuffer(
     from cgImage: CGImage,
+    pool: CVPixelBufferPool? = nil,
     width: Int,
-    height: Int
+    height: Int,
+    progress: Double = 0.0
   ) throws -> CVPixelBuffer {
     var pixelBufferOut: CVPixelBuffer?
-    let attrs: [CFString: Any] = [
-      kCVPixelBufferCGImageCompatibilityKey: true,
-      kCVPixelBufferCGBitmapContextCompatibilityKey: true,
-    ]
-    let status = CVPixelBufferCreate(
-      kCFAllocatorDefault,
-      width,
-      height,
-      kCVPixelFormatType_32ARGB,
-      attrs as CFDictionary,
-      &pixelBufferOut
-    )
+    let status: CVReturn
+    if let pool = pool {
+      status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBufferOut)
+    } else {
+      let attrs: [CFString: Any] = [
+        kCVPixelBufferCGImageCompatibilityKey: true,
+        kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+      ]
+      status = CVPixelBufferCreate(
+        kCFAllocatorDefault,
+        width,
+        height,
+        kCVPixelFormatType_32ARGB,
+        attrs as CFDictionary,
+        &pixelBufferOut
+      )
+    }
     guard status == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
       throw MuxError.writerFailed("Failed creating CVPixelBuffer (\(status)).")
     }
@@ -398,6 +585,17 @@ enum VerseVideoMuxer {
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     context.interpolationQuality = .high
     context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+    // Draw subtle high-contrast narration progress bar along bottom edge (Deaf/HoH & muted-feed cue)
+    let clampedProgress = min(max(progress, 0.0), 1.0)
+    let barHeight = max(6, height / 120)
+    context.setFillColor(UIColor(white: 0.0, alpha: 0.42).cgColor)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: barHeight))
+    let fillWidth = max(Int((Double(width) * clampedProgress).rounded()), clampedProgress > 0 ? 4 : 0)
+    if fillWidth > 0 {
+      context.setFillColor(UIColor(white: 1.0, alpha: 0.92).cgColor)
+      context.fill(CGRect(x: 0, y: 0, width: fillWidth, height: barHeight))
+    }
     return pixelBuffer
   }
 }

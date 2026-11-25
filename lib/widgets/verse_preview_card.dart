@@ -7,9 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../generator.dart';
 
-/// Offline-safe font families (bundled Google Fonts + Android system families).
+/// Offline-safe font families (bundled Google/OFL Fonts + platform system families).
 enum VerseFontFamily {
   sans,
+  atkinsonHyperlegible,
+  lexend,
   playfairDisplay,
   lora,
   montserrat,
@@ -22,6 +24,10 @@ enum VerseFontFamily {
     switch (this) {
       case VerseFontFamily.sans:
         return 'font_type_sans';
+      case VerseFontFamily.atkinsonHyperlegible:
+        return 'font_type_atkinson';
+      case VerseFontFamily.lexend:
+        return 'font_type_lexend';
       case VerseFontFamily.playfairDisplay:
         return 'font_type_playfair';
       case VerseFontFamily.lora:
@@ -43,6 +49,16 @@ enum VerseFontFamily {
     switch (this) {
       case VerseFontFamily.sans:
         return fallbackRoboto;
+      case VerseFontFamily.atkinsonHyperlegible:
+        return const TextStyle(
+          fontFamily: 'AtkinsonHyperlegible',
+          fontFamilyFallback: ['sans-serif'],
+        );
+      case VerseFontFamily.lexend:
+        return const TextStyle(
+          fontFamily: 'Lexend',
+          fontFamilyFallback: ['AtkinsonHyperlegible', 'sans-serif'],
+        );
       case VerseFontFamily.playfairDisplay:
         return const TextStyle(
           fontFamily: 'PlayfairDisplay',
@@ -99,6 +115,7 @@ enum VerseFontFamily {
 /// busy or high-detail photographs.
 enum VerseTextBackdrop {
   none,
+  scrim,
   frosted,
   solid;
 
@@ -106,6 +123,8 @@ enum VerseTextBackdrop {
     switch (this) {
       case VerseTextBackdrop.none:
         return 'backdrop_none';
+      case VerseTextBackdrop.scrim:
+        return 'backdrop_scrim';
       case VerseTextBackdrop.frosted:
         return 'backdrop_frosted';
       case VerseTextBackdrop.solid:
@@ -416,8 +435,11 @@ class VerseTextStyleOptions {
 }
 
 class VersePreviewCard extends StatefulWidget {
-  // ⚡ Bolt: Cache base GoogleFonts TextStyle instead of calling GoogleFonts.roboto() on every frame
-  static final TextStyle _baseRobotoStyle = GoogleFonts.roboto();
+  // ⚡ Bolt: Use native SF Pro TextStyle on iOS (avoiding offline GoogleFonts.roboto
+  // asset lookup exception) and cache GoogleFonts.roboto() on non-Apple platforms.
+  static final TextStyle _baseRobotoStyle = (!kIsWeb && Platform.isIOS)
+      ? const TextStyle()
+      : GoogleFonts.roboto();
 
   static TextStyle resolveBaseTextStyle(VerseFontFamily fontFamily) =>
       fontFamily.baseStyle(_baseRobotoStyle);
@@ -892,7 +914,34 @@ class _VersePreviewCardState extends State<VersePreviewCard> {
 
         final bool darkText = currentFontColor.computeLuminance() < 0.4;
         Widget styledTextBlock = textColumn;
-        if (currentStyle.backdrop == VerseTextBackdrop.frosted) {
+        if (currentStyle.backdrop == VerseTextBackdrop.scrim) {
+          styledTextBlock = Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 14.0,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: RadialGradient(
+                center: Alignment.center,
+                radius: 0.95,
+                colors: darkText
+                    ? [
+                        Colors.white.withValues(alpha: 0.78),
+                        Colors.white.withValues(alpha: 0.46),
+                        Colors.white.withValues(alpha: 0.0),
+                      ]
+                    : [
+                        Colors.black.withValues(alpha: 0.68),
+                        Colors.black.withValues(alpha: 0.40),
+                        Colors.black.withValues(alpha: 0.0),
+                      ],
+                stops: const [0.0, 0.72, 1.0],
+              ),
+            ),
+            child: textColumn,
+          );
+        } else if (currentStyle.backdrop == VerseTextBackdrop.frosted) {
           styledTextBlock = ClipRRect(
             borderRadius: BorderRadius.circular(14),
             child: BackdropFilter(

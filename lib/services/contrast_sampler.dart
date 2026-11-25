@@ -22,6 +22,10 @@ class BackgroundLuminanceProfile {
   final ui.Color? topColor;
   final ui.Color? centerColor;
   final ui.Color? bottomColor;
+  final List<double>? gridP10;
+  final List<double>? gridP90;
+  final int gridCols;
+  final int gridRows;
 
   const BackgroundLuminanceProfile({
     required this.top,
@@ -36,7 +40,59 @@ class BackgroundLuminanceProfile {
     this.topColor,
     this.centerColor,
     this.bottomColor,
+    this.gridP10,
+    this.gridP90,
+    this.gridCols = 6,
+    this.gridRows = 6,
   });
+
+  /// Evaluates worst-case luminance across the 2D text footprint centered at
+  /// normalized vertical offset (`yOffset` in `[-400, 400]` on a ~300–400pt card),
+  /// catching localized bright highlights or dark shadows spanned by multi-line verses.
+  double worstCaseFootprintLuminance({
+    required double yOffset,
+    required double fgLuminance,
+    double cardHeight = 300.0,
+    double heightFraction = 0.44,
+    double widthFraction = 0.84,
+  }) {
+    final bool isLightText = fgLuminance >= 0.4;
+    final List<double>? grid = isLightText ? gridP90 : gridP10;
+    if (grid == null ||
+        grid.length < gridCols * gridRows ||
+        gridCols <= 0 ||
+        gridRows <= 0) {
+      return worstCaseLuminanceFor(yOffset, fgLuminance);
+    }
+
+    final double safeCardH = cardHeight <= 0 ? 300.0 : cardHeight;
+    final double centerNormY = (0.5 + (yOffset / safeCardH)).clamp(0.08, 0.92);
+    final double halfH = (heightFraction * 0.5).clamp(0.10, 0.48);
+    final double halfW = (widthFraction * 0.5).clamp(0.20, 0.48);
+    final int r0 = ((centerNormY - halfH) * gridRows).floor().clamp(
+      0,
+      gridRows - 1,
+    );
+    final int r1 = ((centerNormY + halfH) * gridRows).floor().clamp(
+      r0,
+      gridRows - 1,
+    );
+    final int c0 = ((0.5 - halfW) * gridCols).floor().clamp(0, gridCols - 1);
+    final int c1 = ((0.5 + halfW) * gridCols).floor().clamp(c0, gridCols - 1);
+
+    double worst = isLightText ? 0.0 : 1.0;
+    for (int r = r0; r <= r1; r++) {
+      for (int c = c0; c <= c1; c++) {
+        final double cellVal = grid[r * gridCols + c];
+        if (isLightText) {
+          if (cellVal > worst) worst = cellVal;
+        } else {
+          if (cellVal < worst) worst = cellVal;
+        }
+      }
+    }
+    return worst;
+  }
 
   /// Returns the mean band luminance corresponding to the card's vertical offset.
   double luminanceForOffset(double yOffset) {
@@ -158,13 +214,24 @@ class ContrastSampler {
     double bottomSum = 0;
     int bottomR = 0, bottomG = 0, bottomB = 0;
 
+    const int gridCols = 6;
+    const int gridRows = 6;
+    final List<List<double>> cellLums = List<List<double>>.generate(
+      gridCols * gridRows,
+      (_) => <double>[],
+      growable: false,
+    );
+
     for (int y = 0; y < height; y++) {
+      final int gRow = ((y * gridRows) ~/ height).clamp(0, gridRows - 1);
       for (int x = 0; x < width; x++) {
+        final int gCol = ((x * gridCols) ~/ width).clamp(0, gridCols - 1);
         final int idx = (y * width + x) * 4;
         final int r = rgbaBytes[idx];
         final int g = rgbaBytes[idx + 1];
         final int b = rgbaBytes[idx + 2];
         final double lum = relativeLuminanceFromRgb(r, g, b);
+        cellLums[gRow * gridCols + gCol].add(lum);
         if (y < band1End) {
           topSum += lum;
           topR += r;
@@ -207,6 +274,23 @@ class ContrastSampler {
       );
     }
 
+    final double fallbackMean = (topLums.isNotEmpty ||
+            centerLums.isNotEmpty ||
+            bottomLums.isNotEmpty)
+        ? (topSum + centerSum + bottomSum) /
+              (topLums.length + centerLums.length + bottomLums.length)
+        : 0.26;
+    final List<double> gridP10 = List<double>.generate(
+      gridCols * gridRows,
+      (int i) => percentile(cellLums[i], 0.10) ?? fallbackMean,
+      growable: false,
+    );
+    final List<double> gridP90 = List<double>.generate(
+      gridCols * gridRows,
+      (int i) => percentile(cellLums[i], 0.90) ?? fallbackMean,
+      growable: false,
+    );
+
     return BackgroundLuminanceProfile(
       top: topLums.isNotEmpty ? topSum / topLums.length : 0.26,
       center: centerLums.isNotEmpty ? centerSum / centerLums.length : 0.26,
@@ -220,6 +304,10 @@ class ContrastSampler {
       topColor: meanColor(topR, topG, topB, topLums.length),
       centerColor: meanColor(centerR, centerG, centerB, centerLums.length),
       bottomColor: meanColor(bottomR, bottomG, bottomB, bottomLums.length),
+      gridP10: gridP10,
+      gridP90: gridP90,
+      gridCols: gridCols,
+      gridRows: gridRows,
     );
   }
 

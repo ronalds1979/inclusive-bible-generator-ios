@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'book_mapping.dart';
 import 'generator.dart';
 import 'getbible_api.dart';
+import 'services/builtin_background_descriptions.dart';
 import 'services/color_accessibility.dart';
 import 'services/contrast_sampler.dart';
 import 'services/gemini_handoff_service.dart';
@@ -265,9 +266,22 @@ class _MyHomePageState extends State<MyHomePage> {
       ),
     ),
     MapEntry(
+      "preset_hyperlegible",
+      VerseTextStyleOptions(
+        fontFamily: VerseFontFamily.atkinsonHyperlegible,
+        isBold: true,
+        isItalic: false,
+        shadow: VerseTextShadow.none,
+        textAlign: TextAlign.left,
+        backdrop: VerseTextBackdrop.scrim,
+        lineHeight: 1.40,
+        letterSpacing: 0.20,
+      ),
+    ),
+    MapEntry(
       "preset_dyslexia",
       VerseTextStyleOptions(
-        fontFamily: VerseFontFamily.sans,
+        fontFamily: VerseFontFamily.lexend,
         isBold: false,
         isItalic: false,
         shadow: VerseTextShadow.none,
@@ -278,6 +292,10 @@ class _MyHomePageState extends State<MyHomePage> {
       ),
     ),
   ];
+
+  static const MethodChannel _accessibilityChannel = MethodChannel(
+    'com.ronalds1979.inclusivebible/accessibility',
+  );
 
   String? _copiedField;
   Timer? _copyFeedbackTimer;
@@ -305,6 +323,10 @@ class _MyHomePageState extends State<MyHomePage> {
   bool _geminiHandoffEnabled = false;
   bool _highContrastUiEnabled = false;
   bool _colorBlindUiEnabled = false;
+  bool _hasSavedAdvancedPrefs = false;
+  bool? _manualPreviewCollapsed;
+  bool _isScrolledCollapsed = false;
+  bool _copyAltOnShare = false;
   bool _voiceInputAvailable = false;
   bool _isListeningVoice = false;
   bool _isDescribingImage = false;
@@ -626,6 +648,7 @@ class _MyHomePageState extends State<MyHomePage> {
     if (!_geminiNanoAvailability.isCompatible) {
       _geminiNanoEnabled = false;
     }
+    await _applySystemAccessibilityDefaults();
     unawaited(_sampleCurrentBackgroundLuminance());
     _syncDefaultBookForLanguage();
     // ⚡ Bolt: Populate built-in Bible versions synchronously so cold start isn't blocked by network I/O
@@ -837,10 +860,12 @@ class _MyHomePageState extends State<MyHomePage> {
         if (fileLen <= 0 || fileLen > 16 * 1024) return;
         final dynamic decoded = jsonDecode(await file.readAsString());
         if (decoded is Map) {
+          _hasSavedAdvancedPrefs = true;
           _geminiNanoEnabled = decoded['gemini_nano_enabled'] == true;
           _geminiHandoffEnabled = decoded['gemini_handoff_enabled'] == true;
           _highContrastUiEnabled = decoded['high_contrast_ui'] == true;
           _colorBlindUiEnabled = decoded['color_blind_ui'] == true;
+          _copyAltOnShare = decoded['copy_alt_on_share'] == true;
           if (_highContrastUiEnabled) {
             widget.onHighContrastChanged?.call(true);
           }
@@ -850,6 +875,39 @@ class _MyHomePageState extends State<MyHomePage> {
       if (kDebugMode) {
         debugPrint("Error loading advanced feature preferences: $e");
       }
+    }
+  }
+
+  Future<void> _applySystemAccessibilityDefaults() async {
+    if (_hasSavedAdvancedPrefs) return;
+    if (_useAppleVisionBranding && _geminiNanoAvailability.isCompatible) {
+      _geminiNanoEnabled = true;
+    }
+    final bool platformHighContrast = WidgetsBinding
+        .instance
+        .platformDispatcher
+        .accessibilityFeatures
+        .highContrast;
+    if (platformHighContrast && !_highContrastUiEnabled) {
+      _highContrastUiEnabled = true;
+      widget.onHighContrastChanged?.call(true);
+    }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      try {
+        final Map<String, dynamic>? sysA11y = await _accessibilityChannel
+            .invokeMapMethod<String, dynamic>('getSystemAccessibilitySettings')
+            .timeout(const Duration(milliseconds: 120), onTimeout: () => null);
+        if (sysA11y != null) {
+          if (sysA11y['differentiateWithoutColor'] == true) {
+            _colorBlindUiEnabled = true;
+          }
+          if (sysA11y['darkerSystemColors'] == true &&
+              !_highContrastUiEnabled) {
+            _highContrastUiEnabled = true;
+            widget.onHighContrastChanged?.call(true);
+          }
+        }
+      } catch (_) {}
     }
   }
 
@@ -863,6 +921,7 @@ class _MyHomePageState extends State<MyHomePage> {
           'gemini_handoff_enabled': _geminiHandoffEnabled,
           'high_contrast_ui': _highContrastUiEnabled,
           'color_blind_ui': _colorBlindUiEnabled,
+          'copy_alt_on_share': _copyAltOnShare,
         }),
       );
     } catch (e) {
@@ -1146,8 +1205,14 @@ class _MyHomePageState extends State<MyHomePage> {
         customImagePath = image.path;
         _onDeviceImageDescription = null;
         _imageDescriptionController.clear();
+        if (_useAppleVisionBranding && _geminiNanoAvailability.isCompatible) {
+          _geminiNanoEnabled = true;
+        }
       });
       unawaited(_sampleCurrentBackgroundLuminance());
+      if (_useAppleVisionBranding && _geminiNanoAvailability.isCompatible) {
+        unawaited(_describeCurrentBackgroundWithGeminiNano());
+      }
     }
   }
 
@@ -1716,6 +1781,12 @@ class _MyHomePageState extends State<MyHomePage> {
         _onDeviceImageDescription!.trim().isNotEmpty) {
       return _onDeviceImageDescription!.trim();
     }
+    if (customImagePath == null) {
+      return BuiltInBackgroundDescriptions.lookup(
+        getLangKey(),
+        selectedBackground,
+      );
+    }
     return null;
   }
 
@@ -2027,16 +2098,31 @@ class _MyHomePageState extends State<MyHomePage> {
       _updateStatus(generator.getLocaleString(lang, "generating_content_msg"));
     });
 
+    final String description =
+        _activeImageDescription ??
+        generator.getLocaleString(lang, "default_description");
     final Map<String, String> texts = await generator.generateTexts(
       lang,
       verse,
       reference,
-      customDescription: _activeImageDescription,
+      customDescription: description,
     );
     setState(() {
       altText = texts["altText"]!;
       caption = texts["caption"]!;
     });
+
+    final String deduplicatedShareMsg = _copyAltOnShare
+        ? caption
+        : generator.getLocaleString(
+            lang,
+            "share_message_template",
+            kwargs: {
+              "reference": reference,
+              "verse": verse,
+              "description": description,
+            },
+          );
 
     String? audioPath;
     if (generateAudio) {
@@ -2054,6 +2140,11 @@ class _MyHomePageState extends State<MyHomePage> {
       boundaryKey: _globalKey,
       altText: altText,
       caption: caption,
+      shareMessageOverride: deduplicatedShareMsg,
+      referenceTitle: reference,
+      languageCode: getAudioLangKey(),
+      spokenCaption: "$reference — $verse",
+      copyAltTextToClipboard: _copyAltOnShare,
       audioPath: audioPath,
       sharePositionOrigin: shareOrigin,
     );
@@ -2063,7 +2154,9 @@ class _MyHomePageState extends State<MyHomePage> {
       isGenerating = false;
       if (exported) {
         _updateStatus(
-          generator.getLocaleString(lang, "success_msg"),
+          _copyAltOnShare
+              ? generator.getLocaleString(lang, "alt_text_auto_copied_msg")
+              : generator.getLocaleString(lang, "success_msg"),
           forceSuccess: true,
         );
       } else {
@@ -2110,6 +2203,7 @@ class _MyHomePageState extends State<MyHomePage> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 520),
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -2279,6 +2373,187 @@ class _MyHomePageState extends State<MyHomePage> {
     searchController.dispose();
   }
 
+  Future<void> _showChapterVerseGridSheet(String lang) async {
+    int tempChapter = selectedChapter;
+    bool selectingVerse = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 520),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final int maxChapters = getChapterCountForBook(
+              selectedBook,
+              bibleLang,
+            );
+            if (tempChapter < 1 || tempChapter > maxChapters) {
+              tempChapter = 1;
+            }
+            final int maxVerses = getVerseCountForChapter(
+              selectedBook,
+              tempChapter,
+              bibleLang,
+            );
+            final int count = selectingVerse ? maxVerses : maxChapters;
+            final ThemeData theme = Theme.of(context);
+
+            return DraggableScrollableSheet(
+              initialChildSize: 0.68,
+              minChildSize: 0.45,
+              maxChildSize: 0.90,
+              expand: false,
+              builder: (context, scrollController) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                "${selectedBook ?? ''} · ${generator.getLocaleString(lang, 'quick_jump_title')}",
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                            icon: const Icon(Icons.close),
+                            tooltip: generator.getLocaleString(
+                              lang,
+                              "gemini_cancel_btn",
+                            ),
+                            onPressed: () => Navigator.of(sheetContext).pop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ChoiceChip(
+                            materialTapTargetSize: MaterialTapTargetSize.padded,
+                            label: Text(
+                              "${generator.getLocaleString(lang, 'quick_jump_chapter_tab')} ($tempChapter)",
+                            ),
+                            selected: !selectingVerse,
+                            onSelected: (_) {
+                              HapticFeedback.selectionClick();
+                              setSheetState(() => selectingVerse = false);
+                            },
+                          ),
+                          ChoiceChip(
+                            materialTapTargetSize: MaterialTapTargetSize.padded,
+                            label: Text(
+                              generator.getLocaleString(
+                                lang,
+                                'quick_jump_verse_tab',
+                              ),
+                            ),
+                            selected: selectingVerse,
+                            onSelected: (_) {
+                              HapticFeedback.selectionClick();
+                              setSheetState(() => selectingVerse = true);
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Expanded(
+                        child: GridView.builder(
+                          controller: scrollController,
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 64,
+                                mainAxisSpacing: 8,
+                                crossAxisSpacing: 8,
+                                childAspectRatio: 1.15,
+                              ),
+                          itemCount: count,
+                          itemBuilder: (context, index) {
+                            final int numVal = index + 1;
+                            final bool isCurrent = selectingVerse
+                                ? (tempChapter == selectedChapter &&
+                                      numVal == selectedVerse)
+                                : (numVal == tempChapter);
+                            if (isCurrent) {
+                              return FilledButton(
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(48, 48),
+                                  padding: EdgeInsets.zero,
+                                ),
+                                onPressed: () {
+                                  HapticFeedback.selectionClick();
+                                  if (!selectingVerse) {
+                                    setSheetState(() {
+                                      tempChapter = numVal;
+                                      selectingVerse = true;
+                                    });
+                                  } else {
+                                    setState(() {
+                                      selectedChapter = tempChapter;
+                                      selectedVerse = numVal;
+                                      selectedEndVerse = null;
+                                      _onQuickReferenceChanged();
+                                    });
+                                    Navigator.of(sheetContext).pop();
+                                  }
+                                },
+                                child: Text("$numVal"),
+                              );
+                            }
+                            return OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                                padding: EdgeInsets.zero,
+                              ),
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                if (!selectingVerse) {
+                                  setSheetState(() {
+                                    tempChapter = numVal;
+                                    selectingVerse = true;
+                                  });
+                                } else {
+                                  setState(() {
+                                    selectedChapter = tempChapter;
+                                    selectedVerse = numVal;
+                                    selectedEndVerse = null;
+                                    _onQuickReferenceChanged();
+                                  });
+                                  Navigator.of(sheetContext).pop();
+                                }
+                              },
+                              child: Text("$numVal"),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
   Color _successColor(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     if (_colorBlindUiEnabled) {
@@ -2309,6 +2584,11 @@ class _MyHomePageState extends State<MyHomePage> {
         // Compact Bible language pill + Mic + Search Topic + Version selector row
         LayoutBuilder(
           builder: (context, constraints) {
+            final double pillTextScale = MediaQuery.textScalerOf(
+              context,
+            ).scale(1.0);
+            final bool showBiblePrefix =
+                constraints.maxWidth >= 430 && pillTextScale <= 1.2;
             final Widget bibleLangPicker = Semantics(
               label:
                   "${generator.getLocaleString(lang, "bible_lang_label")}: ${_fullBibleLangLabel(bibleLang)}",
@@ -2327,12 +2607,23 @@ class _MyHomePageState extends State<MyHomePage> {
                   children: [
                     ExcludeSemantics(
                       child: Icon(
-                        Icons.language,
+                        Icons.menu_book_outlined,
                         size: 16,
                         color: Theme.of(context).colorScheme.primary,
                       ),
                     ),
                     const SizedBox(width: 4),
+                    if (showBiblePrefix)
+                      ExcludeSemantics(
+                        child: Text(
+                          "${generator.getLocaleString(lang, 'bible_pill_prefix')} · ",
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ),
                     DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
                         isDense: true,
@@ -2555,6 +2846,18 @@ class _MyHomePageState extends State<MyHomePage> {
                           ),
                           onPressed: () =>
                               _showBookSearchSheet(lang, canonicalBooks),
+                        ),
+                        IconButton(
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                          icon: const Icon(Icons.grid_view_rounded, size: 20),
+                          tooltip: generator.getLocaleString(
+                            lang,
+                            "quick_jump_tooltip",
+                          ),
+                          onPressed: () => _showChapterVerseGridSheet(lang),
                         ),
                       ],
                     ),
@@ -3294,9 +3597,9 @@ class _MyHomePageState extends State<MyHomePage> {
       final double meanLum = _sampledBgProfile!.luminanceForOffset(
         _yOffsetNotifier.value,
       );
-      final double worstLum = _sampledBgProfile!.worstCaseLuminanceFor(
-        _yOffsetNotifier.value,
-        fgLuminance,
+      final double worstLum = _sampledBgProfile!.worstCaseFootprintLuminance(
+        yOffset: _yOffsetNotifier.value,
+        fgLuminance: fgLuminance,
       );
       baseBgLuminance = (meanLum + worstLum) * 0.5;
     } else {
@@ -3319,6 +3622,11 @@ class _MyHomePageState extends State<MyHomePage> {
       effectiveBgLuminance = darkText
           ? effectiveBgLuminance * 0.28 + 0.72
           : effectiveBgLuminance * 0.58;
+    } else if (style.backdrop == VerseTextBackdrop.scrim) {
+      final bool darkText = fgLuminance < 0.4;
+      effectiveBgLuminance = darkText
+          ? effectiveBgLuminance * 0.38 + 0.62
+          : effectiveBgLuminance * 0.38;
     } else if (style.backdrop == VerseTextBackdrop.solid) {
       final bool darkText = fgLuminance < 0.4;
       effectiveBgLuminance = darkText
@@ -3349,6 +3657,14 @@ class _MyHomePageState extends State<MyHomePage> {
             effective,
             darkText ? Colors.white : Colors.black,
             darkText ? 0.72 : 0.42,
+          ) ??
+          effective;
+    } else if (style.backdrop == VerseTextBackdrop.scrim) {
+      effective =
+          Color.lerp(
+            effective,
+            darkText ? Colors.white : Colors.black,
+            0.62,
           ) ??
           effective;
     } else if (style.backdrop == VerseTextBackdrop.solid) {
@@ -5430,6 +5746,48 @@ class _MyHomePageState extends State<MyHomePage> {
                       generator.getLocaleString(lang, "copy_caption_btn"),
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      generator.getLocaleString(lang, "share_mode_label"),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        label: Text(
+                          generator.getLocaleString(
+                            lang,
+                            "share_mode_messaging",
+                          ),
+                        ),
+                        selected: !_copyAltOnShare,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          setState(() => _copyAltOnShare = false);
+                          unawaited(_saveAdvancedPreferences());
+                        },
+                      ),
+                      ChoiceChip(
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        label: Text(
+                          generator.getLocaleString(lang, "share_mode_social"),
+                        ),
+                        selected: _copyAltOnShare,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          setState(() => _copyAltOnShare = true);
+                          unawaited(_saveAdvancedPreferences());
+                        },
+                      ),
+                    ],
+                  ),
                 ],
                 if (_geminiHandoffEnabled) ...[
                   const SizedBox(height: 16),
@@ -5952,33 +6310,40 @@ class _MyHomePageState extends State<MyHomePage> {
                   ],
                 ),
               ),
-            SizedBox(
-              width: double.infinity,
-              child: AnimatedBuilder(
-                animation: _previewListenable,
-                builder: (context, child) {
-                  return FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                    ),
-                    onPressed:
-                        isGenerating ||
-                            verseController.text.trim().isEmpty ||
-                            referenceController.text.trim().isEmpty
-                        ? null
-                        : _generateContent,
-                    icon: isGenerating
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.share),
-                    label: Text(
-                      generator.getLocaleString(lang, "generate_btn"),
-                    ),
-                  );
-                },
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: AnimatedBuilder(
+                    animation: _previewListenable,
+                    builder: (context, child) {
+                      return FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                        ),
+                        onPressed:
+                            isGenerating ||
+                                verseController.text.trim().isEmpty ||
+                                referenceController.text.trim().isEmpty
+                            ? null
+                            : _generateContent,
+                        icon: isGenerating
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.share),
+                        label: Text(
+                          generator.getLocaleString(lang, "generate_btn"),
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
           ],
@@ -6009,69 +6374,252 @@ class _MyHomePageState extends State<MyHomePage> {
     }
 
     final String lang = getLangKey();
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final double appBarTextScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final bool showAppLangPrefix = screenWidth >= 480 && appBarTextScale <= 1.2;
 
-    final Widget previewWidget = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Material(
-            elevation: 3,
-            borderRadius: BorderRadius.circular(10),
-            clipBehavior: Clip.antiAlias,
-            child: FittedBox(
-              fit: BoxFit.contain,
-              child: VersePreviewCard(
-                repaintKey: _globalKey,
-                aspectRatioStr: aspectRatioStr,
-                customImagePath: customImagePath,
-                selectedBackground: selectedBackground,
-                previewListenable: _previewListenable,
-                verseController: verseController,
-                referenceController: referenceController,
-                fontColor: _fontColorNotifier.value,
-                fontSize: _fontSizeNotifier.value,
-                yOffset: _yOffsetNotifier.value,
-                backgroundDim: _backgroundDimNotifier.value,
-                textStyleOptions: _textStyleNotifier.value,
-                fontColorListenable: _fontColorNotifier,
-                fontSizeListenable: _fontSizeNotifier,
-                yOffsetListenable: _yOffsetNotifier,
-                backgroundDimListenable: _backgroundDimNotifier,
-                textStyleListenable: _textStyleNotifier,
-                onYOffsetChanged: (updated) => _yOffsetNotifier.value = updated,
-                lang: lang,
-                bibleLang: bibleLang,
-                generator: generator,
+    Widget buildCanvasCard() {
+      return VersePreviewCard(
+        repaintKey: _globalKey,
+        aspectRatioStr: aspectRatioStr,
+        customImagePath: customImagePath,
+        selectedBackground: selectedBackground,
+        previewListenable: _previewListenable,
+        verseController: verseController,
+        referenceController: referenceController,
+        fontColor: _fontColorNotifier.value,
+        fontSize: _fontSizeNotifier.value,
+        yOffset: _yOffsetNotifier.value,
+        backgroundDim: _backgroundDimNotifier.value,
+        textStyleOptions: _textStyleNotifier.value,
+        fontColorListenable: _fontColorNotifier,
+        fontSizeListenable: _fontSizeNotifier,
+        yOffsetListenable: _yOffsetNotifier,
+        backgroundDimListenable: _backgroundDimNotifier,
+        textStyleListenable: _textStyleNotifier,
+        onYOffsetChanged: (updated) => _yOffsetNotifier.value = updated,
+        lang: lang,
+        bibleLang: bibleLang,
+        generator: generator,
+      );
+    }
+
+    Widget buildExpandedPreview({required bool allowCollapse}) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Material(
+              elevation: 3,
+              borderRadius: BorderRadius.circular(10),
+              clipBehavior: Clip.antiAlias,
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: buildCanvasCard(),
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 2),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: ExcludeSemantics(
-                child: Text(
-                  generator.getLocaleString(lang, "drag_hint"),
-                  style: Theme.of(context).textTheme.labelSmall,
-                  overflow: TextOverflow.ellipsis,
+          const SizedBox(height: 2),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: ExcludeSemantics(
+                  child: Text(
+                    generator.getLocaleString(lang, "drag_hint"),
+                    style: Theme.of(context).textTheme.labelSmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              IconButton(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: const Icon(Icons.visibility_outlined, size: 20),
+                tooltip: generator.getLocaleString(
+                  lang,
+                  "expand_preview_tooltip",
+                ),
+                onPressed: () => _showFullScreenPreview(lang),
+              ),
+              if (allowCollapse)
+                IconButton(
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  icon: const Icon(Icons.unfold_less, size: 20),
+                  tooltip: generator.getLocaleString(
+                    lang,
+                    "preview_hide_tooltip",
+                  ),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _manualPreviewCollapsed = true);
+                  },
+                ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    Widget buildSidePaneTelemetryBar() {
+      return AnimatedBuilder(
+        animation: _scorecardListenable,
+        builder: (context, _) {
+          final Color currentFontColor = _fontColorNotifier.value;
+          final double effectiveBgLum = _effectiveBackgroundLuminance();
+          final double ratio = VersePreviewCard.computeWcagContrastRatio(
+            currentFontColor.computeLuminance(),
+            effectiveBgLum,
+          );
+          final double cvdMin = ColorAccessibility.worstCaseCvdContrast(
+            textColor: currentFontColor,
+            backgroundColor: _effectiveBackgroundColor(effectiveBgLum),
+          ).minRatio;
+          final bool contrastOk = ratio >= 4.5 && cvdMin >= 4.5;
+          final bool isAaa = ratio >= 7.0 && cvdMin >= 7.0;
+          final String tier = isAaa ? "AAA" : (contrastOk ? "AA" : "Low");
+          final String verseText = verseController.text.trim();
+          final String refText = referenceController.text.trim();
+          final bool hasVerse = verseText.isNotEmpty && refText.isNotEmpty;
+          final bool altTextOk =
+              hasVerse &&
+              (customImagePath == null || _activeImageDescription != null);
+          final VerseTextStyleOptions style = _textStyleNotifier.value;
+          final bool typographyOk =
+              _fontSizeNotifier.value >= 22.0 &&
+              !(style.fontFamily == VerseFontFamily.cursive &&
+                  verseText.length > 80);
+          final int score =
+              (contrastOk ? 1 : 0) +
+              (altTextOk ? 1 : 0) +
+              (typographyOk ? 1 : 0) +
+              (hasVerse ? 1 : 0);
+          final Color pillColor = contrastOk
+              ? _successColor(context)
+              : _errorColor(context);
+
+          return Padding(
+            padding: const EdgeInsets.only(top: 6.0),
+            child: ExcludeSemantics(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: pillColor.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: pillColor.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      contrastOk ? Icons.verified_outlined : Icons.contrast,
+                      size: 16,
+                      color: pillColor,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        "$tier ${ratio.toStringAsFixed(1)}:1 · $score/4",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: pillColor,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            IconButton(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              icon: const Icon(Icons.visibility_outlined, size: 20),
-              tooltip: generator.getLocaleString(
-                lang,
-                "expand_preview_tooltip",
+          );
+        },
+      );
+    }
+
+    Widget buildCollapsedPreviewBar() {
+      return Row(
+        children: [
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: Material(
+              elevation: 1,
+              borderRadius: BorderRadius.circular(8),
+              clipBehavior: Clip.antiAlias,
+              child: FittedBox(
+                fit: BoxFit.cover,
+                child: buildCanvasCard(),
               ),
-              onPressed: () => _showFullScreenPreview(lang),
             ),
-          ],
-        ),
-      ],
-    );
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: AnimatedBuilder(
+              animation: _scorecardListenable,
+              builder: (context, _) {
+                final String ref = referenceController.text.trim();
+                final String verse = verseController.text.trim();
+                final double ratio = VersePreviewCard.computeWcagContrastRatio(
+                  _fontColorNotifier.value.computeLuminance(),
+                  _effectiveBackgroundLuminance(),
+                );
+                final String tier = ratio >= 7.0
+                    ? "AAA"
+                    : (ratio >= 4.5 ? "AA" : "Low");
+                final String baseSummary = ref.isNotEmpty
+                    ? ref
+                    : (verse.isNotEmpty
+                          ? verse
+                          : generator.getLocaleString(
+                              lang,
+                              "preview_verse_placeholder",
+                            ));
+                final String summary =
+                    "$baseSummary • $tier ${ratio.toStringAsFixed(1)}:1";
+                return ExcludeSemantics(
+                  child: Text(
+                    summary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          IconButton(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: const Icon(Icons.visibility_outlined, size: 20),
+            tooltip: generator.getLocaleString(lang, "expand_preview_tooltip"),
+            onPressed: () => _showFullScreenPreview(lang),
+          ),
+          IconButton(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: const Icon(Icons.unfold_more, size: 20),
+            tooltip: generator.getLocaleString(lang, "preview_show_btn"),
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              setState(() {
+                _manualPreviewCollapsed = false;
+                _isScrolledCollapsed = false;
+              });
+            },
+          ),
+        ],
+      );
+    }
 
     final Widget tabNavigation = NavigationBar(
       selectedIndex: _selectedTabIndex,
@@ -6110,209 +6658,310 @@ class _MyHomePageState extends State<MyHomePage> {
       ],
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 12,
-        title: Text(
-          generator.getLocaleString(lang, "title"),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            height: 1.15,
-          ),
-        ),
-        actions: [
-          IconButton(
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: const Icon(Icons.info_outline),
-            tooltip: generator.getLocaleString(lang, "about_tooltip"),
-            onPressed: _showAboutDialog,
-          ),
-          IconButton(
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: const Icon(Icons.auto_awesome),
-            tooltip: generator.getLocaleString(
-              lang,
-              "advanced_features_tooltip",
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.digit1, meta: true): () =>
+            _selectTab(0),
+        const SingleActivator(LogicalKeyboardKey.digit2, meta: true): () =>
+            _selectTab(1),
+        const SingleActivator(LogicalKeyboardKey.digit3, meta: true): () =>
+            _selectTab(2),
+        const SingleActivator(LogicalKeyboardKey.digit4, meta: true): () =>
+            _selectTab(3),
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+          if (!isFetching) {
+            _showVerseSearchDialog();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () {
+          if (_voiceInputAvailable && !_isListeningVoice && !isFetching) {
+            _listenForVerseByVoice();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyP, meta: true): () {
+          if (verseController.text.trim().isNotEmpty) {
+            _toggleAudioPreview();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): () {
+          if (!isGenerating &&
+              verseController.text.trim().isNotEmpty &&
+              referenceController.text.trim().isNotEmpty) {
+            _generateContent();
+          }
+        },
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 12,
+          title: Text(
+            generator.getLocaleString(lang, "title"),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              height: 1.15,
             ),
-            onPressed: _showAdvancedFeaturesDialog,
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8.0),
-            child: Semantics(
-              label:
-                  "${generator.getLocaleString(lang, "app_language_label")}: $currentLang",
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 48, minWidth: 76),
-                padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant,
+          actions: [
+            IconButton(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: const Icon(Icons.info_outline),
+              tooltip: generator.getLocaleString(lang, "about_tooltip"),
+              onPressed: _showAboutDialog,
+            ),
+            IconButton(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: const Icon(Icons.auto_awesome),
+              tooltip: generator.getLocaleString(
+                lang,
+                "advanced_features_tooltip",
+              ),
+              onPressed: _showAdvancedFeaturesDialog,
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 8.0),
+              child: Semantics(
+                label:
+                    "${generator.getLocaleString(lang, "app_language_label")}: $currentLang",
+                child: Container(
+                  constraints: const BoxConstraints(
+                    minHeight: 48,
+                    minWidth: 76,
                   ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ExcludeSemantics(
-                      child: Icon(
-                        Icons.language,
-                        size: 16,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
+                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                  decoration: BoxDecoration(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
                     ),
-                    const SizedBox(width: 4),
-                    DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        isDense: true,
-                        itemHeight: null,
-                        iconSize: 18,
-                        value: currentLang,
-                        selectedItemBuilder: (BuildContext context) {
-                          return languages
-                              .map<Widget>(
-                                (String value) => Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    _shortLanguageCode(value),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelMedium
-                                        ?.copyWith(fontWeight: FontWeight.w700),
-                                  ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ExcludeSemantics(
+                        child: Icon(
+                          Icons.translate,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      if (showAppLangPrefix)
+                        ExcludeSemantics(
+                          child: Text(
+                            "${generator.getLocaleString(lang, 'app_pill_prefix')} · ",
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
                                 ),
-                              )
-                              .toList();
-                        },
-                        onChanged: (String? newValue) {
-                          if (newValue == null) return;
-                          final bool langChanged = newValue != currentLang;
-                          setState(() {
-                            currentLang = newValue;
-                            if (langChanged &&
-                                _onDeviceImageDescription != null) {
-                              if (_imageDescriptionController.text.trim() ==
-                                  _onDeviceImageDescription!.trim()) {
-                                _imageDescriptionController.clear();
+                          ),
+                        ),
+                      DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          isDense: true,
+                          itemHeight: null,
+                          iconSize: 18,
+                          value: currentLang,
+                          selectedItemBuilder: (BuildContext context) {
+                            return languages
+                                .map<Widget>(
+                                  (String value) => Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      _shortLanguageCode(value),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ),
+                                )
+                                .toList();
+                          },
+                          onChanged: (String? newValue) {
+                            if (newValue == null) return;
+                            final bool langChanged = newValue != currentLang;
+                            setState(() {
+                              currentLang = newValue;
+                              if (langChanged &&
+                                  _onDeviceImageDescription != null) {
+                                if (_imageDescriptionController.text.trim() ==
+                                    _onDeviceImageDescription!.trim()) {
+                                  _imageDescriptionController.clear();
+                                }
+                                _onDeviceImageDescription = null;
                               }
-                              _onDeviceImageDescription = null;
-                            }
-                          });
-                          widget.onLocaleChanged?.call(
-                            resolveLocaleForAppLanguage(newValue),
-                          );
-                          _switchBibleLanguage(getLangKey().substring(0, 2));
-                        },
-                        items: languages.map<DropdownMenuItem<String>>((
-                          String value,
-                        ) {
-                          return DropdownMenuItem<String>(
-                            value: value,
-                            child: Text(
-                              value,
-                              style: Theme.of(context).textTheme.bodySmall,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          );
-                        }).toList(),
+                            });
+                            widget.onLocaleChanged?.call(
+                              resolveLocaleForAppLanguage(newValue),
+                            );
+                            _switchBibleLanguage(getLangKey().substring(0, 2));
+                          },
+                          items: languages.map<DropdownMenuItem<String>>((
+                            String value,
+                          ) {
+                            return DropdownMenuItem<String>(
+                              value: value,
+                              child: Text(
+                                value,
+                                style: Theme.of(context).textTheme.bodySmall,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          }).toList(),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
-      ),
-      bottomNavigationBar: _buildBottomActionBar(lang),
-      body: FocusTraversalGroup(
-        policy: ReadingOrderTraversalPolicy(),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final bool useSideBySide =
-                constraints.maxWidth > 800 ||
-                (constraints.maxWidth > constraints.maxHeight &&
-                    constraints.maxHeight < 520);
-            if (useSideBySide) {
-              final Widget leftPane = constraints.maxHeight < 280
-                  ? SingleChildScrollView(
-                      controller: _workspaceScrollController,
-                      child: Column(
+          ],
+        ),
+        bottomNavigationBar: _buildBottomActionBar(lang),
+        body: FocusTraversalGroup(
+          policy: ReadingOrderTraversalPolicy(),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final bool useSideBySide =
+                  constraints.maxWidth > 800 ||
+                  (constraints.maxWidth > constraints.maxHeight &&
+                      constraints.maxHeight < 520);
+              if (useSideBySide) {
+                final Widget leftPane = constraints.maxHeight < 280
+                    ? SingleChildScrollView(
+                        controller: _workspaceScrollController,
+                        child: Column(
+                          children: [
+                            tabNavigation,
+                            _buildStepProgressHeader(lang),
+                            Padding(
+                              padding: const EdgeInsets.all(16.0),
+                              child: tabbedWorkspace,
+                            ),
+                          ],
+                        ),
+                      )
+                    : Column(
                         children: [
                           tabNavigation,
                           _buildStepProgressHeader(lang),
-                          Padding(
-                            padding: const EdgeInsets.all(16.0),
-                            child: tabbedWorkspace,
+                          Expanded(
+                            child: SingleChildScrollView(
+                              controller: _workspaceScrollController,
+                              padding: const EdgeInsets.all(16.0),
+                              child: tabbedWorkspace,
+                            ),
                           ),
                         ],
-                      ),
-                    )
-                  : Column(
-                      children: [
-                        tabNavigation,
-                        _buildStepProgressHeader(lang),
-                        Expanded(
-                          child: SingleChildScrollView(
-                            controller: _workspaceScrollController,
-                            padding: const EdgeInsets.all(16.0),
-                            child: tabbedWorkspace,
+                      );
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 5, child: leftPane),
+                    Expanded(
+                      flex: 5,
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16.0),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: buildExpandedPreview(
+                                  allowCollapse: false,
+                                ),
+                              ),
+                              buildSidePaneTelemetryBar(),
+                            ],
                           ),
                         ),
-                      ],
-                    );
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 5, child: leftPane),
-                  Expanded(
-                    flex: 5,
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16.0),
-                        child: previewWidget,
                       ),
                     ),
-                  ),
-                ],
-              );
-            } else {
-              return Column(
-                children: [
-                  // Pinned Live Preview at the Top
-                  Container(
-                    width: double.infinity,
-                    constraints: BoxConstraints(
-                      maxHeight: (constraints.maxHeight * 0.34).clamp(
-                        130.0,
-                        270.0,
+                  ],
+                );
+              } else {
+                final bool keyboardOpen =
+                    MediaQuery.viewInsetsOf(context).bottom > 80;
+                final bool showCollapsed =
+                    _manualPreviewCollapsed ??
+                    (_isScrolledCollapsed || keyboardOpen);
+                final Duration collapseAnimDuration =
+                    MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180);
+                return Column(
+                  children: [
+                    // Pinned Live Preview at the Top (auto-collapses on drag scroll or keyboard open)
+                    AnimatedSize(
+                      duration: collapseAnimDuration,
+                      curve: Curves.easeOutCubic,
+                      child: Container(
+                        width: double.infinity,
+                        constraints: BoxConstraints(
+                          maxHeight: showCollapsed
+                              ? 60.0
+                              : (constraints.maxHeight * 0.34).clamp(
+                                  130.0,
+                                  270.0,
+                                ),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12.0,
+                          vertical: 6.0,
+                        ),
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest.withAlpha(80),
+                        child: Center(
+                          child: showCollapsed
+                              ? buildCollapsedPreviewBar()
+                              : buildExpandedPreview(allowCollapse: true),
+                        ),
                       ),
                     ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12.0,
-                      vertical: 6.0,
+                    tabNavigation,
+                    _buildStepProgressHeader(lang),
+                    Expanded(
+                      child: NotificationListener<ScrollUpdateNotification>(
+                        onNotification: (ScrollUpdateNotification n) {
+                          if (n.dragDetails != null) {
+                            if (n.metrics.pixels > 28 &&
+                                !_isScrolledCollapsed) {
+                              setState(() {
+                                _isScrolledCollapsed = true;
+                                _manualPreviewCollapsed = null;
+                              });
+                            } else if (n.metrics.pixels <= 8 &&
+                                _isScrolledCollapsed) {
+                              setState(() {
+                                _isScrolledCollapsed = false;
+                                _manualPreviewCollapsed = null;
+                              });
+                            }
+                          }
+                          return false;
+                        },
+                        child: SingleChildScrollView(
+                          controller: _workspaceScrollController,
+                          padding: const EdgeInsets.all(14.0),
+                          child: tabbedWorkspace,
+                        ),
+                      ),
                     ),
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest.withAlpha(80),
-                    child: Center(child: previewWidget),
-                  ),
-                  tabNavigation,
-                  _buildStepProgressHeader(lang),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      controller: _workspaceScrollController,
-                      padding: const EdgeInsets.all(14.0),
-                      child: tabbedWorkspace,
-                    ),
-                  ),
-                ],
-              );
-            }
-          },
+                  ],
+                );
+              }
+            },
+          ),
         ),
       ),
     );
