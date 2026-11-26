@@ -428,4 +428,192 @@ void main() {
       expect(TtsService.documentarySpeechRate, lessThan(0.45));
     });
   });
+
+  group('TtsService natural narrator selection & Eloquence exclusion', () {
+    test('rejects Eloquence and novelty robotic voices across en, pt-BR, and es for Male and Female', () {
+      final List<Map<String, dynamic>> stockIosVoicesWithEloquence = [
+        {
+          'name': 'Eddy',
+          'locale': 'en-US',
+          'quality': 'default',
+          'gender': 'male',
+          'identifier': 'com.apple.eloquence.en-US.Eddy',
+        },
+        {
+          'name': 'Rocko',
+          'locale': 'en-US',
+          'quality': 'default',
+          'gender': 'male',
+          'identifier': 'com.apple.eloquence.en-US.Rocko',
+        },
+        {
+          'name': 'Fred',
+          'locale': 'en-US',
+          'quality': 'default',
+          'gender': 'male',
+          'identifier': 'com.apple.speech.synthesis.voice.Fred',
+        },
+        {
+          'name': 'Shelley',
+          'locale': 'en-US',
+          'quality': 'default',
+          'gender': 'female',
+          'identifier': 'com.apple.eloquence.en-US.Shelley',
+        },
+        {
+          'name': 'Samantha',
+          'locale': 'en-US',
+          'quality': 'default',
+          'gender': 'female',
+          'identifier': 'com.apple.voice.compact.en-US.Samantha',
+        },
+        {
+          'name': 'Daniel',
+          'locale': 'en-GB',
+          'quality': 'enhanced',
+          'gender': 'male',
+          'identifier': 'com.apple.voice.enhanced.en-GB.Daniel',
+        },
+        {
+          'name': 'Eddy',
+          'locale': 'pt-BR',
+          'quality': 'default',
+          'gender': 'male',
+          'identifier': 'com.apple.eloquence.pt-BR.Eddy',
+        },
+        {
+          'name': 'Luciana',
+          'locale': 'pt-BR',
+          'quality': 'enhanced',
+          'gender': 'female',
+          'identifier': 'com.apple.voice.enhanced.pt-BR.Luciana',
+        },
+        {
+          'name': 'Joaquim',
+          'locale': 'pt-PT',
+          'quality': 'enhanced',
+          'gender': 'male',
+          'identifier': 'com.apple.voice.enhanced.pt-PT.Joaquim',
+        },
+        {
+          'name': 'Grandpa',
+          'locale': 'es-ES',
+          'quality': 'default',
+          'gender': 'male',
+          'identifier': 'com.apple.eloquence.es-ES.Grandpa',
+        },
+        {
+          'name': 'Mónica',
+          'locale': 'es-ES',
+          'quality': 'enhanced',
+          'gender': 'female',
+          'identifier': 'com.apple.voice.enhanced.es-ES.Monica',
+        },
+        {
+          'name': 'Juan',
+          'locale': 'es-MX',
+          'quality': 'enhanced',
+          'gender': 'male',
+          'identifier': 'com.apple.voice.enhanced.es-MX.Juan',
+        },
+        {
+          'name': 'CustomNovelty',
+          'locale': 'es-ES',
+          'quality': 'premium',
+          'gender': 'male',
+          'identifier': 'com.apple.voice.custom',
+          'isNovelty': true,
+        },
+      ];
+
+      expect(
+        TtsService.isRoboticOrNoveltyVoice(stockIosVoicesWithEloquence.first),
+        isTrue,
+      );
+      expect(
+        TtsService.isRoboticOrNoveltyVoice(stockIosVoicesWithEloquence.last),
+        isTrue,
+      );
+
+      final enMale = TtsService.selectVoiceFromAvailable(
+        stockIosVoicesWithEloquence,
+        'en',
+        'Male',
+      );
+      expect(enMale.voice?['name'], equals('Daniel'));
+      expect(enMale.pitch, equals(TtsService.documentaryPitch));
+
+      final enFemale = TtsService.selectVoiceFromAvailable(
+        stockIosVoicesWithEloquence,
+        'en',
+        'Female',
+      );
+      expect(enFemale.voice?['name'], equals('Samantha'));
+      expect(enFemale.pitch, equals(TtsService.documentaryPitch));
+
+      final ptMale = TtsService.selectVoiceFromAvailable(
+        stockIosVoicesWithEloquence,
+        'pt-BR',
+        'Male',
+      );
+      expect(ptMale.voice?['name'], equals('Joaquim'));
+      expect(ptMale.pitch, equals(TtsService.documentaryPitch));
+
+      final ptFemale = TtsService.selectVoiceFromAvailable(
+        stockIosVoicesWithEloquence,
+        'pt-BR',
+        'Female',
+      );
+      expect(ptFemale.voice?['name'], equals('Luciana'));
+
+      final esMale = TtsService.selectVoiceFromAvailable(
+        stockIosVoicesWithEloquence,
+        'es',
+        'Male',
+      );
+      expect(esMale.voice?['name'], equals('Juan'));
+      expect(esMale.pitch, equals(TtsService.documentaryPitch));
+
+      final esFemale = TtsService.selectVoiceFromAvailable(
+        stockIosVoicesWithEloquence,
+        'es',
+        'Female',
+      );
+      expect(esFemale.voice?['name'], equals('Mónica'));
+    });
+
+    test('ranks Apple premium > siri > enhanced > curated compact', () {
+      final List<Map<String, String>> qualityTiers = [
+        {
+          'name': 'Samantha',
+          'locale': 'en-US',
+          'quality': 'default',
+          'gender': 'female',
+          'identifier': 'com.apple.voice.compact.en-US.Samantha',
+        },
+        {
+          'name': 'Ava',
+          'locale': 'en-US',
+          'quality': 'enhanced',
+          'gender': 'female',
+          'identifier': 'com.apple.voice.enhanced.en-US.Ava',
+        },
+        {
+          'name': 'Zoe',
+          'locale': 'en-US',
+          'quality': 'premium',
+          'gender': 'female',
+          'identifier': 'com.apple.voice.premium.en-US.Zoe',
+        },
+      ];
+
+      final best = TtsService.selectVoiceFromAvailable(
+        qualityTiers,
+        'en',
+        'Female',
+      );
+      expect(best.voice?['name'], equals('Zoe'));
+      expect(best.quality, equals('premium'));
+    });
+  });
 }

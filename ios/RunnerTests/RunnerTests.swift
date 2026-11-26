@@ -1,5 +1,9 @@
+import AVFoundation
+import CoreGraphics
 import Flutter
+import ImageIO
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import Runner
 
@@ -17,6 +21,131 @@ final class RunnerTests: XCTestCase {
     XCTAssertEqual(String(data: wav.subdata(in: 8..<12), encoding: .ascii), "WAVE")
     XCTAssertEqual(String(data: wav.subdata(in: 12..<16), encoding: .ascii), "fmt ")
     XCTAssertEqual(String(data: wav.subdata(in: 36..<40), encoding: .ascii), "data")
+  }
+
+  func testNarratorFiltersRoboticEloquenceAndNoveltyVoices() {
+    XCTAssertTrue(
+      IosTtsAudioExporter.isRoboticOrNoveltyVoice(
+        identifier: "com.apple.eloquence.en-US.Eddy",
+        name: "Eddy"
+      )
+    )
+    XCTAssertTrue(
+      IosTtsAudioExporter.isRoboticOrNoveltyVoice(
+        identifier: "com.apple.eloquence.pt-BR.Rocko",
+        name: "Rocko"
+      )
+    )
+    XCTAssertTrue(
+      IosTtsAudioExporter.isRoboticOrNoveltyVoice(
+        identifier: "com.apple.speech.synthesis.voice.Fred",
+        name: "Fred"
+      )
+    )
+    XCTAssertTrue(
+      IosTtsAudioExporter.isRoboticOrNoveltyVoice(
+        identifier: "com.apple.voice.custom",
+        name: "Any",
+        isNoveltyTrait: true
+      )
+    )
+    XCTAssertFalse(
+      IosTtsAudioExporter.isRoboticOrNoveltyVoice(
+        identifier: "com.apple.voice.enhanced.en-US.Ava",
+        name: "Ava"
+      )
+    )
+    XCTAssertFalse(
+      IosTtsAudioExporter.isRoboticOrNoveltyVoice(
+        identifier: "com.apple.voice.enhanced.pt-BR.Felipe",
+        name: "Felipe"
+      )
+    )
+  }
+
+  func testNarratorRateMappingAndSegmentedDocumentaryPauses() {
+    let mappedDefault = IosTtsAudioExporter.mapFlutterRateToIos(0.42)
+    XCTAssertGreaterThanOrEqual(mappedDefault, 0.45)
+    XCTAssertLessThanOrEqual(mappedDefault, 0.50)
+
+    let segments = IosTtsAudioExporter.splitNarrationSegments(
+      referenceText: "Psalm, chapter 23, verse 1",
+      verseText: "The Lord is my shepherd. I shall not want."
+    )
+    XCTAssertEqual(segments.count, 3)
+    XCTAssertEqual(segments[0].text, "Psalm, chapter 23, verse 1.")
+    XCTAssertEqual(segments[0].pauseAfterSeconds, 0.60, accuracy: 0.001)
+    XCTAssertEqual(segments[1].text, "The Lord is my shepherd.")
+    XCTAssertEqual(segments[1].pauseAfterSeconds, 0.36, accuracy: 0.001)
+    XCTAssertEqual(segments[2].text, "I shall not want.")
+    XCTAssertEqual(segments[2].pauseAfterSeconds, 0.0, accuracy: 0.001)
+  }
+
+  func testNarratorMasteringProducesFinitePeakLimitedPcm16Samples() {
+    let sampleRate = 22050.0
+    var input = [Float](repeating: 0.0, count: 4410)
+    for i in 0..<input.count {
+      // Simulate raw quiet + harsh 3.1kHz speech signal
+      let t = Double(i) / sampleRate
+      input[i] = Float(0.08 * sin(2.0 * .pi * 220.0 * t) + 0.05 * sin(2.0 * .pi * 3100.0 * t))
+    }
+
+    let mastered = IosTtsAudioExporter.masterNarratorSamples(
+      input,
+      sampleRate: sampleRate,
+      isMaleFallback: false
+    )
+    XCTAssertEqual(mastered.count, input.count)
+    let peak = mastered.map { abs(Int($0)) }.max() ?? 0
+    XCTAssertGreaterThan(peak, 2000)
+    XCTAssertLessThanOrEqual(peak, Int((0.92 * 32767.0).rounded()))
+  }
+
+  func testMediaSharerEmbedsPngAccessibilityDescriptionMetadata() throws {
+    let tempDir = FileManager.default.temporaryDirectory
+    let pngURL = tempDir.appendingPathComponent("test_alt_\(UUID().uuidString).png")
+    defer { try? FileManager.default.removeItem(at: pngURL) }
+
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+      data: nil,
+      width: 16,
+      height: 16,
+      bitsPerComponent: 8,
+      bytesPerRow: 64,
+      space: colorSpace,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ), let cgImage = ctx.makeImage(),
+          let dest = CGImageDestinationCreateWithURL(
+            pngURL as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+          )
+    else {
+      XCTFail("Failed to create test PNG image")
+      return
+    }
+    CGImageDestinationAddImage(dest, cgImage, nil)
+    XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+    let expectedAlt = "Golden sunrise behind mountains. Text on image: \"Be still.\" — Psalm 46:10."
+    let embedded = IosMediaSharer.embedPngAccessibilityMetadata(
+      imagePath: pngURL.path,
+      altText: expectedAlt,
+      caption: "📖 Psalm 46:10",
+      title: "Psalm 46:10"
+    )
+    XCTAssertTrue(embedded)
+
+    guard let source = CGImageSourceCreateWithURL(pngURL as CFURL, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let pngDict = props[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+    else {
+      XCTFail("Failed to read PNG metadata properties back")
+      return
+    }
+    XCTAssertEqual(pngDict[kCGImagePropertyPNGDescription] as? String, expectedAlt)
   }
 
   func testVideoMuxerAlignsDimensionsAndValidatesImageMagicBytes() {

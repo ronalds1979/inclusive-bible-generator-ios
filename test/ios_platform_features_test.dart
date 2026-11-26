@@ -206,6 +206,15 @@ void main() {
         capturedArgs!['text'] as String,
         contains('Psalm, chapter 23, verse 1'),
       );
+      expect(
+        capturedArgs!['referenceText'] as String,
+        equals('Psalm, chapter 23, verse 1'),
+      );
+      expect(
+        capturedArgs!['verseText'] as String,
+        equals('The Lord is my shepherd; I shall not want.'),
+      );
+      expect(capturedArgs!['gender'] as String, equals('Female'));
     });
   });
 

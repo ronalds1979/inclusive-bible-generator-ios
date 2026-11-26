@@ -6,6 +6,7 @@ import UIKit
   private let imageDescriber = OnDeviceImageDescriber()
   private let voiceRecognizer = VoiceVerseRecognizer()
   private let ttsExporter = IosTtsAudioExporter()
+  private let mediaSharer = IosMediaSharer()
   private var channelsRegistered = false
 
   override func application(
@@ -141,11 +142,12 @@ import UIKit
       }
     }
 
-    // 4. Deterministic 16-bit PCM WAV TTS Audio Exporter (AVSpeechSynthesizer.write)
+    // 4. Deterministic 16-bit PCM WAV TTS Audio Exporter & Native Narrator (AVSpeechSynthesizer)
     let ttsExportChannel = FlutterMethodChannel(
       name: IosTtsAudioExporter.channelName,
       binaryMessenger: messenger
     )
+    ttsExporter.attachChannel(ttsExportChannel)
     ttsExportChannel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else {
         result(FlutterError(code: "unavailable", message: "AppDelegate released.", details: nil))
@@ -154,7 +156,20 @@ import UIKit
       self.ttsExporter.handle(call, result: result)
     }
 
-    // 5. iOS System Accessibility Traits Query (Differentiate Without Color / Darker Colors / VoiceOver)
+    // 5. Native iOS Media Sharer & PNG Accessibility Metadata Embedder
+    let mediaShareChannel = FlutterMethodChannel(
+      name: IosMediaSharer.channelName,
+      binaryMessenger: messenger
+    )
+    mediaShareChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(false)
+        return
+      }
+      self.mediaSharer.handle(call, result: result)
+    }
+
+    // 6. iOS System Accessibility Traits Query (Differentiate Without Color / Darker Colors / VoiceOver)
     let a11yChannel = FlutterMethodChannel(
       name: "com.ronalds1979.inclusivebible/accessibility",
       binaryMessenger: messenger

@@ -27,6 +27,10 @@ class MediaExportService {
     'com.ronalds1979.inclusivebible/media_muxer',
   );
 
+  static const MethodChannel _defaultSharerChannel = MethodChannel(
+    'com.ronalds1979.inclusivebible/media_sharer',
+  );
+
   /// Fallback non-zero popover anchor for iPadOS `UIActivityViewController`
   /// when no explicit widget render box is supplied.
   static const ui.Rect defaultShareOrigin = ui.Rect.fromLTWH(0, 0, 1, 1);
@@ -43,6 +47,8 @@ class MediaExportService {
   final SaveMediaCallback? _saveVideoOverride;
   final Future<Directory> Function()? _tempDirProvider;
   final bool? _isMobileOverride;
+  final bool? _isIosOverride;
+  final MethodChannel _sharerChannel;
 
   const MediaExportService({
     @visibleForTesting VideoMuxCallback? muxVideoOverride,
@@ -52,15 +58,56 @@ class MediaExportService {
     @visibleForTesting Future<Directory> Function()? tempDirProvider,
     @visibleForTesting bool? isAndroidOverride,
     @visibleForTesting bool? isSupportedPlatformOverride,
+    @visibleForTesting bool? isIosOverride,
+    @visibleForTesting MethodChannel? sharerChannelOverride,
   }) : _muxVideoOverride = muxVideoOverride,
        _shareFilesOverride = shareFilesOverride,
        _saveImageOverride = saveImageOverride,
        _saveVideoOverride = saveVideoOverride,
        _tempDirProvider = tempDirProvider,
-       _isMobileOverride = isSupportedPlatformOverride ?? isAndroidOverride;
+       _isMobileOverride = isSupportedPlatformOverride ?? isAndroidOverride,
+       _isIosOverride = isIosOverride,
+       _sharerChannel = sharerChannelOverride ?? _defaultSharerChannel;
 
   bool get _supportsNativeMuxing =>
       _isMobileOverride ?? (!kIsWeb && (Platform.isIOS || Platform.isAndroid));
+
+  bool get _isIos => _isIosOverride ?? (!kIsWeb && Platform.isIOS);
+
+  /// Composes the share payload text so the shared result ALWAYS includes both
+  /// the complete [altText] and [caption], regardless of mode or overrides.
+  static String composeShareText({
+    required String altText,
+    required String caption,
+    String? shareMessageOverride,
+  }) {
+    final String cleanAlt = altText.trim();
+    final String cleanCaption = caption.trim();
+    final String cleanOverride = shareMessageOverride?.trim() ?? '';
+
+    final String lowerAlt = cleanAlt.toLowerCase();
+    final String labeledAlt = cleanAlt.isEmpty
+        ? ''
+        : (lowerAlt.startsWith('#') || lowerAlt.startsWith('alt-text')
+              ? cleanAlt
+              : 'Alt-Text: $cleanAlt');
+
+    String combined = cleanOverride.isNotEmpty ? cleanOverride : cleanCaption;
+
+    if (cleanAlt.isNotEmpty && !combined.contains(cleanAlt)) {
+      combined = combined.isEmpty ? labeledAlt : '$combined\n\n$labeledAlt';
+    }
+
+    if (cleanCaption.isNotEmpty &&
+        cleanOverride.isEmpty &&
+        !combined.contains(cleanCaption)) {
+      combined = combined.isEmpty
+          ? cleanCaption
+          : '$cleanCaption\n\n$combined';
+    }
+
+    return combined;
+  }
 
   Future<String?> _muxImageAndAudio({
     required String imagePath,
@@ -104,6 +151,25 @@ class MediaExportService {
         debugPrint("Error muxing image + TTS audio into MP4: $e");
       }
       return null;
+    }
+  }
+
+  Future<void> _embedPngMetadataOnIos({
+    required String imagePath,
+    required String altText,
+    required String caption,
+    String? title,
+  }) async {
+    if (!_isIos || altText.trim().isEmpty) return;
+    try {
+      await _sharerChannel.invokeMethod<bool>('embedPngAccessibilityMetadata', {
+        'imagePath': imagePath,
+        'altText': altText.trim(),
+        if (caption.trim().isNotEmpty) 'caption': caption.trim(),
+        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      });
+    } catch (_) {
+      // Best-effort metadata embedding; never fail export.
     }
   }
 
@@ -202,6 +268,13 @@ class MediaExportService {
       );
       await imgFile.writeAsBytes(pngBytes);
 
+      await _embedPngMetadataOnIos(
+        imagePath: imgFile.path,
+        altText: altText,
+        caption: caption,
+        title: referenceTitle,
+      );
+
       if (_saveImageOverride != null) {
         await _saveImageOverride(imgFile.path);
       } else {
@@ -212,8 +285,18 @@ class MediaExportService {
         await Gal.putImage(imgFile.path, album: 'Inclusive Bible');
       }
 
-      if (copyAltTextToClipboard && altText.trim().isNotEmpty) {
-        await Clipboard.setData(ClipboardData(text: altText.trim()));
+      final String shareText = composeShareText(
+        altText: altText,
+        caption: caption,
+        shareMessageOverride: shareMessageOverride,
+      );
+
+      final String clipboardPayload =
+          (copyAltTextToClipboard && altText.trim().isNotEmpty)
+          ? altText.trim()
+          : (_isIos ? shareText : '');
+      if (clipboardPayload.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: clipboardPayload));
       }
 
       final List<XFile> filesToShare = await buildShareFiles(
@@ -227,19 +310,52 @@ class MediaExportService {
         spokenCaption: spokenCaption,
       );
 
-      final String shareText =
-          (shareMessageOverride != null &&
-              shareMessageOverride.trim().isNotEmpty)
-          ? shareMessageOverride.trim()
-          : (copyAltTextToClipboard ? caption : "$altText\n\n$caption");
+      final ui.Rect origin = sharePositionOrigin ?? defaultShareOrigin;
       if (_shareFilesOverride != null) {
         await _shareFilesOverride(filesToShare, shareText);
+      } else if (_isIos) {
+        bool sharedNatively = false;
+        try {
+          final XFile primary = filesToShare.first;
+          final bool? ok = await _sharerChannel
+              .invokeMethod<bool>('shareMediaWithText', {
+                'filePath': primary.path,
+                'mimeType': primary.mimeType ?? 'image/png',
+                'text': shareText,
+                'altText': altText.trim(),
+                'caption': caption.trim(),
+                if (referenceTitle != null && referenceTitle.trim().isNotEmpty)
+                  'title': referenceTitle.trim(),
+                if (clipboardPayload.isNotEmpty)
+                  'clipboardText': clipboardPayload,
+                'originX': origin.left,
+                'originY': origin.top,
+                'originWidth': origin.width,
+                'originHeight': origin.height,
+              });
+          sharedNatively = ok == true;
+        } on MissingPluginException {
+          sharedNatively = false;
+        } on PlatformException {
+          sharedNatively = false;
+        }
+        if (!sharedNatively) {
+          await SharePlus.instance.share(
+            ShareParams(
+              files: filesToShare,
+              text: shareText,
+              subject: referenceTitle,
+              sharePositionOrigin: origin,
+            ),
+          );
+        }
       } else {
         await SharePlus.instance.share(
           ShareParams(
             files: filesToShare,
             text: shareText,
-            sharePositionOrigin: sharePositionOrigin ?? defaultShareOrigin,
+            subject: referenceTitle,
+            sharePositionOrigin: origin,
           ),
         );
       }

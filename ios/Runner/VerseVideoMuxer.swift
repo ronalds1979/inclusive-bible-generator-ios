@@ -326,7 +326,7 @@ enum VerseVideoMuxer {
           }
         }
 
-        let audioBitrate = sourceChannels == 1 ? 96_000 : 128_000
+        let audioBitrate = 128_000
         let audioWriterSettings: [String: Any] = [
           AVFormatIDKey: kAudioFormatMPEG4AAC,
           AVSampleRateKey: sourceSampleRate,

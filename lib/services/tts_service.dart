@@ -10,11 +10,15 @@ class TtsVoiceSelection {
   final Map<String, String>? voice;
   final String targetLocale;
   final double pitch;
+  final String? quality;
+  final bool genderMatched;
 
   const TtsVoiceSelection({
     required this.voice,
     required this.targetLocale,
     required this.pitch,
+    this.quality,
+    this.genderMatched = true,
   });
 }
 
@@ -27,19 +31,18 @@ class TtsService {
   final MethodChannel _iosExporterChannel;
   final bool _hasInjectedFlutterTts;
 
-  /// Calm, measured documentary narrator speech rate (`0.42`, ~16% slower than
-  /// `0.50` default rate across iOS `AVSpeechUtterance` and Android TTS).
+  /// Calm, measured documentary narrator speech rate (`0.42` baseline;
+  /// native iOS narrator maps `0.42` -> `0.47` natural speech cadence).
   static const double documentarySpeechRate = 0.42;
 
-  /// Slightly warm, grounded narrator pitch when a matching voice is used.
-  static const double documentaryPitch = 0.95;
+  /// Untouched natural vocal tract pitch (`1.0`) to avoid CoreAudio vocoder distortion.
+  static const double documentaryPitch = 1.0;
 
-  /// Deeper pitch fallback when the device lacks a dedicated Male voice pack.
-  /// Kept at 0.80 (rather than <0.70) to avoid robotic DSP vocoder distortion.
-  static const double maleFallbackPitch = 0.80;
+  /// Subtle warm deepening only when no natural Male voice exists on the device.
+  static const double maleFallbackPitch = 0.91;
 
-  /// Higher pitch fallback when only a Male voice pack is available for Female.
-  static const double femaleFallbackPitch = 1.10;
+  /// Subtle lift only when only a Male voice exists for Female selection.
+  static const double femaleFallbackPitch = 1.06;
 
   static final RegExp _audioRefRegExp = RegExp(
     r'^((?:[1-3]\s+)?[^\d:]+?)\s+(\d+)(?:[:\.](\d+)(?:\s*[-–]\s*(\d+))?)?$',
@@ -64,8 +67,94 @@ class TtsService {
   /// Minimum WAV byte length (44-byte RIFF/WAVE header + at least 1 audio byte).
   static const int _minValidWavBytes = 44;
 
-  /// Guard timeout for `synthesizeToFile` when a platform engine fails silently.
-  static const Duration _synthTimeout = Duration(seconds: 20);
+  /// Guard timeout for synthesis when a platform engine stalls.
+  static const Duration _synthTimeout = Duration(seconds: 30);
+
+  /// 1990s Apple Eloquence & MacinTalk novelty voices that sound robotic.
+  static const Set<String> _roboticOrNoveltyVoiceNames = {
+    'eddy',
+    'flo',
+    'grandma',
+    'grandpa',
+    'reed',
+    'rocko',
+    'sandy',
+    'shelley',
+    'albert',
+    'bad news',
+    'bahh',
+    'bells',
+    'boing',
+    'bubbles',
+    'cellos',
+    'deranged',
+    'fred',
+    'good news',
+    'hysterical',
+    'jester',
+    'junior',
+    'kathy',
+    'organ',
+    'pipe organ',
+    'princess',
+    'ralph',
+    'superstar',
+    'trinoids',
+    'whisper',
+    'wobble',
+    'zarvox',
+  };
+
+  static const Map<String, Map<String, List<String>>> _curatedNarratorOrder = {
+    'en': {
+      'Female': [
+        'zoe',
+        'ava',
+        'allison',
+        'stephanie',
+        'serena',
+        'kate',
+        'samantha',
+        'susan',
+        'nicky',
+        'karen',
+        'moira',
+        'tessa',
+      ],
+      'Male': [
+        'evan',
+        'nathan',
+        'tom',
+        'jamie',
+        'oliver',
+        'daniel',
+        'arthur',
+        'aaron',
+        'lee',
+        'gordon',
+        'rishi',
+      ],
+    },
+    'pt-BR': {
+      'Female': ['luciana', 'fernanda', 'joana', 'catarina'],
+      'Male': ['felipe', 'joaquim', 'cristiano'],
+    },
+    'es': {
+      'Female': [
+        'mónica',
+        'monica',
+        'marisol',
+        'paulina',
+        'jimena',
+        'soledad',
+        'isabela',
+        'francisca',
+        'angélica',
+        'angelica',
+      ],
+      'Male': ['jorge', 'juan', 'carlos', 'diego', 'pablo'],
+    },
+  };
 
   static const Set<String> _maleVoiceTokens = {
     'iol',
@@ -86,30 +175,32 @@ class TtsService {
     'sfd',
     'aaron',
     'alex',
+    'alvaro',
     'antonio',
     'arthur',
     'carlos',
+    'cristiano',
     'daniel',
     'david',
     'diego',
     'evan',
     'felipe',
-    'fred',
+    'gordon',
     'guy',
-    'alvaro',
     'james',
+    'jamie',
     'joaquim',
     'jorge',
     'juan',
+    'lee',
     'lucas',
     'mark',
     'mateus',
     'matthew',
     'nathan',
-    'nicky',
     'oliver',
+    'pablo',
     'pedro',
-    'ralph',
     'ricardo',
     'rishi',
     'tiago',
@@ -134,13 +225,17 @@ class TtsService {
     'afs',
     'allison',
     'angelica',
+    'angélica',
     'ava',
     'camila',
+    'catarina',
     'elvira',
     'fernanda',
     'francisca',
     'helena',
+    'isabela',
     'jenny',
+    'jimena',
     'joana',
     'karen',
     'kate',
@@ -151,9 +246,13 @@ class TtsService {
     'moira',
     'monica',
     'mónica',
+    'nicky',
     'paulina',
     'samantha',
+    'serena',
     'sofia',
+    'soledad',
+    'stephanie',
     'susan',
     'tessa',
     'victoria',
@@ -163,6 +262,8 @@ class TtsService {
   List<dynamic>? _cachedDeviceVoices;
   bool _iosAudioSessionConfigured = false;
   Completer<void>? _activeSpeakCompleter;
+  void Function(int start, int end)? _activeWordProgressCallback;
+  bool _iosMethodHandlerInstalled = false;
   final bool? _isSupportedPlatformOverride;
   final bool? _isIosOverride;
   final Future<Directory> Function()? _tempDirProvider;
@@ -203,6 +304,37 @@ class TtsService {
 
   static String resolveTargetLocale(String lang) {
     return _defaultLocales[normalizeLangCode(lang)]!;
+  }
+
+  /// Returns `true` for 1990s Apple Eloquence (`com.apple.eloquence.*`) and
+  /// MacinTalk/novelty voices (`isNovelty`, `com.apple.speech.synthesis.voice.*`).
+  static bool isRoboticOrNoveltyVoice(Map<dynamic, dynamic> voice) {
+    final dynamic isNoveltyFlag = voice["isNovelty"];
+    if (isNoveltyFlag == true ||
+        isNoveltyFlag?.toString().toLowerCase() == "true") {
+      return true;
+    }
+
+    final String identifier = (voice["identifier"] ?? "")
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (identifier.contains(".eloquence.") ||
+        identifier.contains("com.apple.speech.synthesis.voice.")) {
+      return true;
+    }
+
+    final String name = (voice["name"] ?? "").toString().trim().toLowerCase();
+    if (name.isEmpty) return false;
+    if (_roboticOrNoveltyVoiceNames.contains(name)) return true;
+
+    final List<String> tokens = name.split(_voiceTokenSplitRegExp);
+    for (final String token in tokens) {
+      if (_roboticOrNoveltyVoiceNames.contains(token)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Classifies a TTS voice map as `"Male"`, `"Female"`, or `null` if unknown.
@@ -269,9 +401,9 @@ class TtsService {
 
     final String? detectedGender = detectVoiceGender(voice);
     if (detectedGender == normalizedGender) {
-      score += 1500;
+      score += 2000;
     } else if (detectedGender != null) {
-      score -= 1500;
+      score -= 2000;
     }
 
     final String locale = (voice["locale"] ?? "")
@@ -279,39 +411,74 @@ class TtsService {
         .trim()
         .toLowerCase()
         .replaceAll('_', '-');
-    if (normalizedLang == "pt-BR" && locale == "pt-br") {
-      score += 100;
-    } else if (normalizedLang == "en" && locale == "en-us") {
-      score += 100;
+    if (normalizedLang == "pt-BR") {
+      if (locale == "pt-br") {
+        score += 120;
+      } else if (locale == "pt-pt") {
+        score += 60;
+      }
+    } else if (normalizedLang == "en") {
+      if (locale == "en-us") {
+        score += 120;
+      } else if (locale == "en-gb" || locale == "en-au" || locale == "en-ie") {
+        score += 60;
+      }
     } else if (normalizedLang == "es") {
       if (locale == "es-es") {
-        score += 50;
-      } else if (locale == "es-us" || locale == "es-419" || locale == "es-mx") {
-        score += 25;
+        score += 120;
+      } else if (locale == "es-mx" ||
+          locale == "es-us" ||
+          locale == "es-419" ||
+          locale == "es-co" ||
+          locale == "es-ar") {
+        score += 60;
       }
     }
 
-    // Prioritize Apple Premium/Enhanced Siri neural voices and high-quality voices.
+    // Prioritize Apple Premium/Siri/Enhanced neural voices and high-quality voices.
     final String quality = (voice["quality"] ?? "").toString().toLowerCase();
     if (quality == "premium") {
-      score += 25;
+      score += 500;
     } else if (quality == "enhanced") {
-      score += 18;
+      score += 350;
     } else if (quality == "very high") {
-      score += 15;
+      score += 200;
     } else if (quality == "high") {
-      score += 10;
-    } else if (quality == "normal") {
-      score += 5;
+      score += 120;
+    } else if (quality == "normal" || quality == "default") {
+      score += 40;
     }
 
     final String identifier = (voice["identifier"] ?? "")
         .toString()
         .toLowerCase();
-    if (identifier.contains("siri") || identifier.contains("premium")) {
-      score += 8;
+    if (identifier.contains("siri") || identifier.contains("personal")) {
+      score += 450;
+    } else if (identifier.contains("premium")) {
+      score += 120;
     } else if (identifier.contains("enhanced")) {
-      score += 4;
+      score += 60;
+    }
+
+    // Curated narrator ranking per language & gender.
+    final List<String>? curatedList =
+        _curatedNarratorOrder[normalizedLang]?[normalizedGender];
+    if (curatedList != null) {
+      final String name = (voice["name"] ?? "").toString().trim().toLowerCase();
+      int matchedIdx = curatedList.indexOf(name);
+      if (matchedIdx < 0) {
+        final List<String> tokens = name.split(_voiceTokenSplitRegExp);
+        for (int i = 0; i < curatedList.length; i++) {
+          if (tokens.contains(curatedList[i])) {
+            matchedIdx = i;
+            break;
+          }
+        }
+      }
+      if (matchedIdx >= 0) {
+        final int bonus = 110 - matchedIdx * 8;
+        score += bonus > 20 ? bonus : 20;
+      }
     }
 
     return score;
@@ -335,10 +502,11 @@ class TtsService {
         pitch: normalizedGender == "Male"
             ? maleFallbackPitch
             : documentaryPitch,
+        genderMatched: false,
       );
     }
 
-    final List<Map<dynamic, dynamic>> candidates = rawVoices
+    final List<Map<dynamic, dynamic>> langCandidates = rawVoices
         .whereType<Map<dynamic, dynamic>>()
         .where((v) {
           final String name = (v["name"] ?? "").toString().trim();
@@ -350,15 +518,22 @@ class TtsService {
         })
         .toList();
 
-    if (candidates.isEmpty) {
+    if (langCandidates.isEmpty) {
       return TtsVoiceSelection(
         voice: null,
         targetLocale: fallbackLocale,
         pitch: normalizedGender == "Male"
             ? maleFallbackPitch
             : documentaryPitch,
+        genderMatched: false,
       );
     }
+
+    final List<Map<dynamic, dynamic>> nonRobotic = langCandidates
+        .where((v) => !isRoboticOrNoveltyVoice(v))
+        .toList();
+    final List<Map<dynamic, dynamic>> candidates =
+        nonRobotic.isNotEmpty ? nonRobotic : langCandidates;
 
     Map<dynamic, dynamic> bestVoice = candidates.first;
     int bestScore = _scoreVoice(bestVoice, normalizedLang, normalizedGender);
@@ -375,8 +550,9 @@ class TtsService {
     }
 
     final String? bestGender = detectVoiceGender(bestVoice);
+    final bool genderMatched = bestGender == normalizedGender;
     double pitch = documentaryPitch;
-    if (bestGender != normalizedGender) {
+    if (!genderMatched) {
       if (normalizedGender == "Male") {
         pitch = maleFallbackPitch;
       } else if (bestGender == "Male") {
@@ -386,6 +562,7 @@ class TtsService {
 
     final String selectedLocale = bestVoice["locale"].toString().trim();
     final String identifier = (bestVoice["identifier"] ?? "").toString().trim();
+    final String quality = (bestVoice["quality"] ?? "").toString().trim();
     return TtsVoiceSelection(
       voice: {
         "name": bestVoice["name"].toString().trim(),
@@ -394,6 +571,8 @@ class TtsService {
       },
       targetLocale: selectedLocale,
       pitch: pitch,
+      quality: quality.isNotEmpty ? quality : null,
+      genderMatched: genderMatched || bestGender == null,
     );
   }
 
@@ -404,6 +583,20 @@ class TtsService {
     if (_cachedDeviceVoices != null) {
       return selectVoiceFromAvailable(_cachedDeviceVoices, lang, gender);
     }
+
+    if (_isIos && !_hasInjectedFlutterTts) {
+      try {
+        final List<dynamic>? iosVoices = await _iosExporterChannel
+            .invokeMethod<List<dynamic>>('getNaturalVoices');
+        if (iosVoices != null && iosVoices.isNotEmpty) {
+          _cachedDeviceVoices = iosVoices;
+          return selectVoiceFromAvailable(iosVoices, lang, gender);
+        }
+      } catch (_) {
+        // Fall through to flutter_tts.getVoices
+      }
+    }
+
     try {
       final dynamic voices = await _flutterTts.getVoices;
       if (voices is List) {
@@ -513,6 +706,22 @@ class TtsService {
     return "$spokenRef... $cleanVerse";
   }
 
+  void _ensureIosMethodHandlerInstalled() {
+    if (_iosMethodHandlerInstalled) return;
+    _iosMethodHandlerInstalled = true;
+    _iosExporterChannel.setMethodCallHandler((MethodCall call) async {
+      if (call.method == 'narrator.onWordProgress') {
+        final Map<Object?, Object?>? args =
+            call.arguments as Map<Object?, Object?>?;
+        final int? start = args?['start'] as int?;
+        final int? end = args?['end'] as int?;
+        if (start != null && end != null) {
+          _activeWordProgressCallback?.call(start, end);
+        }
+      }
+    });
+  }
+
   /// Configures iOS `AVAudioSession` to `.playback` (`.spokenAudio`) so TTS
   /// narration is audible even when the iPhone hardware Ring/Silent switch is
   /// set to Silent, while mixing cleanly with VoiceOver and Bluetooth audio.
@@ -584,6 +793,10 @@ class TtsService {
 
   Future<bool> _synthesizeViaNativeIosExporter({
     required String text,
+    required String referenceText,
+    required String verseText,
+    required String gender,
+    required bool isGenderFallback,
     required String outputPath,
     required String locale,
     required double speechRate,
@@ -594,6 +807,10 @@ class TtsService {
       final String? writtenPath = await _iosExporterChannel
           .invokeMethod<String>('synthesizeToWav', {
             'text': text,
+            'referenceText': referenceText,
+            'verseText': verseText,
+            'gender': gender,
+            'isGenderFallback': isGenderFallback,
             'outputPath': outputPath,
             'locale': locale,
             'rate': speechRate,
@@ -668,12 +885,45 @@ class TtsService {
     Completer<void>? iosPlaybackCompleter;
     try {
       await stop();
-      await _configureNarratorVoice(lang, gender, speechRate: speechRate);
+      final double resolvedRate =
+          (speechRate ?? documentarySpeechRate).clamp(0.25, 0.75);
       final String textToRead = buildSpokenScript(
         verse: verse,
         reference: reference,
         lang: lang,
       );
+      if (textToRead.trim().isEmpty) return;
+
+      final TtsVoiceSelection selection = await resolveDeviceVoice(lang, gender);
+
+      // On iOS, route live preview through the native segmented narrator engine
+      // so preview & exported audio share identical natural phrasing & voices.
+      if (_isIos && !_hasInjectedFlutterTts) {
+        _ensureIosMethodHandlerInstalled();
+        _activeWordProgressCallback = onWordProgress;
+        try {
+          await _iosExporterChannel.invokeMethod<bool>('speakNarratorPreview', {
+            'text': textToRead,
+            'referenceText': formatSpokenReference(reference, lang),
+            'verseText': verse.trim(),
+            'locale': selection.targetLocale,
+            'gender': gender,
+            'rate': resolvedRate,
+            'pitch': selection.pitch,
+            if (selection.voice?['identifier'] != null)
+              'voiceIdentifier': selection.voice!['identifier'],
+            if (selection.voice?['name'] != null)
+              'voiceName': selection.voice!['name'],
+          });
+          return;
+        } on MissingPluginException {
+          // Fall through to flutter_tts when native channel is absent.
+        } finally {
+          _activeWordProgressCallback = null;
+        }
+      }
+
+      await _configureNarratorVoice(lang, gender, speechRate: resolvedRate);
       if (onWordProgress != null) {
         _flutterTts.setProgressHandler((
           String text,
@@ -717,6 +967,7 @@ class TtsService {
       if (identical(_activeSpeakCompleter, iosPlaybackCompleter)) {
         _activeSpeakCompleter = null;
       }
+      _activeWordProgressCallback = null;
       if (onWordProgress != null) {
         _flutterTts.setProgressHandler((_, _, _, _) {});
       }
@@ -758,12 +1009,18 @@ class TtsService {
 
       final int timestamp = DateTime.now().millisecondsSinceEpoch;
       final String fullPath = "${dir.path}/verse_audio_$timestamp.wav";
+      final String spokenRef = formatSpokenReference(reference, lang);
+      final String cleanVerse = verse.trim();
 
-      // On iOS, prefer the native `AVSpeechSynthesizer.write` -> PCM16 WAV exporter
+      // On iOS, prefer the native `AVSpeechSynthesizer.write` -> mastered PCM16 WAV exporter
       // for deterministic zero-hang WAV synthesis when no test double is injected.
       if (_isIos && !_hasInjectedFlutterTts) {
         final bool exportedIos = await _synthesizeViaNativeIosExporter(
           text: textToRead,
+          referenceText: spokenRef,
+          verseText: cleanVerse,
+          gender: gender,
+          isGenderFallback: !selection.genderMatched,
           outputPath: fullPath,
           locale: selection.targetLocale,
           speechRate: resolvedRate,
@@ -780,6 +1037,10 @@ class TtsService {
               "${dir.path}/verse_audio_${timestamp}_fallback.wav";
           final bool exportedFallback = await _synthesizeViaNativeIosExporter(
             text: textToRead,
+            referenceText: spokenRef,
+            verseText: cleanVerse,
+            gender: gender,
+            isGenderFallback: gender == "Male",
             outputPath: fallbackIosPath,
             locale: resolveTargetLocale(lang),
             speechRate: resolvedRate,
@@ -826,8 +1087,14 @@ class TtsService {
   Future<void> stop() async {
     final Completer<void>? active = _activeSpeakCompleter;
     _activeSpeakCompleter = null;
+    _activeWordProgressCallback = null;
     if (active != null && !active.isCompleted) {
       active.complete();
+    }
+    if (_isIos && !_hasInjectedFlutterTts) {
+      try {
+        await _iosExporterChannel.invokeMethod<bool>('stopNarrator');
+      } catch (_) {}
     }
     try {
       await _flutterTts.stop();

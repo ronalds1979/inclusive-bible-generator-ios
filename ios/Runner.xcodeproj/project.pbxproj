@@ -23,6 +23,7 @@
 		A1B2C3D40000000000000004 /* OnDeviceImageDescriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000014 /* OnDeviceImageDescriber.swift */; };
 		A1B2C3D40000000000000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000015 /* PrivacyInfo.xcprivacy */; };
 		A1B2C3D40000000000000006 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000020 /* InfoPlist.strings */; };
+		A1B2C3D40000000000000007 /* IosMediaSharer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000017 /* IosMediaSharer.swift */; };
 		D39C926F235B47654025CA4C /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CC609AAC0C337F1383C9100E /* Pods_Runner.framework */; };
 /* End PBXBuildFile section */
 
@@ -75,6 +76,7 @@
 		A1B2C3D40000000000000012 /* VerseVideoMuxer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = VerseVideoMuxer.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000013 /* VoiceVerseRecognizer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = VoiceVerseRecognizer.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000014 /* OnDeviceImageDescriber.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = OnDeviceImageDescriber.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000017 /* IosMediaSharer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosMediaSharer.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000015 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A1B2C3D40000000000000021 /* en */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		A1B2C3D40000000000000022 /* es */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -164,6 +166,7 @@
 				A1B2C3D40000000000000012 /* VerseVideoMuxer.swift */,
 				A1B2C3D40000000000000013 /* VoiceVerseRecognizer.swift */,
 				A1B2C3D40000000000000014 /* OnDeviceImageDescriber.swift */,
+				A1B2C3D40000000000000017 /* IosMediaSharer.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -402,6 +405,7 @@
 				A1B2C3D40000000000000002 /* VerseVideoMuxer.swift in Sources */,
 				A1B2C3D40000000000000003 /* VoiceVerseRecognizer.swift in Sources */,
 				A1B2C3D40000000000000004 /* OnDeviceImageDescriber.swift in Sources */,
+				A1B2C3D40000000000000007 /* IosMediaSharer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

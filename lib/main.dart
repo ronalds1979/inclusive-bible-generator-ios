@@ -2112,17 +2112,10 @@ class _MyHomePageState extends State<MyHomePage> {
       caption = texts["caption"]!;
     });
 
-    final String deduplicatedShareMsg = _copyAltOnShare
-        ? caption
-        : generator.getLocaleString(
-            lang,
-            "share_message_template",
-            kwargs: {
-              "reference": reference,
-              "verse": verse,
-              "description": description,
-            },
-          );
+    final String shareMessage = MediaExportService.composeShareText(
+      altText: altText,
+      caption: caption,
+    );
 
     String? audioPath;
     if (generateAudio) {
@@ -2140,7 +2133,7 @@ class _MyHomePageState extends State<MyHomePage> {
       boundaryKey: _globalKey,
       altText: altText,
       caption: caption,
-      shareMessageOverride: deduplicatedShareMsg,
+      shareMessageOverride: shareMessage,
       referenceTitle: reference,
       languageCode: getAudioLangKey(),
       spokenCaption: "$reference — $verse",
@@ -2153,12 +2146,15 @@ class _MyHomePageState extends State<MyHomePage> {
     setState(() {
       isGenerating = false;
       if (exported) {
-        _updateStatus(
-          _copyAltOnShare
-              ? generator.getLocaleString(lang, "alt_text_auto_copied_msg")
-              : generator.getLocaleString(lang, "success_msg"),
-          forceSuccess: true,
-        );
+        final String successMsg = _copyAltOnShare
+            ? generator.getLocaleString(lang, "alt_text_auto_copied_msg")
+            : (defaultTargetPlatform == TargetPlatform.iOS
+                  ? generator.getLocaleString(
+                      lang,
+                      "share_success_with_clipboard_msg",
+                    )
+                  : generator.getLocaleString(lang, "success_msg"));
+        _updateStatus(successMsg, forceSuccess: true);
       } else {
         _updateStatus(
           generator.getLocaleString(lang, "error_msg"),
@@ -5507,6 +5503,15 @@ class _MyHomePageState extends State<MyHomePage> {
                     );
                   },
                 ),
+                if (defaultTargetPlatform == TargetPlatform.iOS) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    generator.getLocaleString(lang, "ios_voice_quality_tip"),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
