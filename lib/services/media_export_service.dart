@@ -328,6 +328,7 @@ class MediaExportService {
                   'title': referenceTitle.trim(),
                 if (clipboardPayload.isNotEmpty)
                   'clipboardText': clipboardPayload,
+                'skipMetadataEmbed': true,
                 'originX': origin.left,
                 'originY': origin.top,
                 'originWidth': origin.width,

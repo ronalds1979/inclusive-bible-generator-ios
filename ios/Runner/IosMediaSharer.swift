@@ -1,21 +1,17 @@
 import Flutter
 import Foundation
 import ImageIO
-import LinkPresentation
 import UIKit
 import UniformTypeIdentifiers
 
 /// Native iOS & iPadOS Share Sheet + PNG Accessibility Metadata embedder.
 ///
-/// Addresses two iOS sharing gaps:
-/// 1. Embeds the full Alt-Text (`kCGImagePropertyPNGDescription`,
-///    `kCGImagePropertyTIFFImageDescription`, XMP `dc:description`) and caption
-///    directly into exported PNG images via ImageIO.
-/// 2. Presents `UIActivityViewController` using clean `UIActivityItemSource`
-///    implementations (media file URL + full Alt-Text & Caption string) and
-///    places the combined Alt-Text & Caption on `UIPasteboard` as a safety net
-///    for third-party extensions (such as WhatsApp or Instagram) that strip
-///    accompanying `NSString` items when receiving an image or video.
+/// Uses canonical Apple-native `activityItems` (`[URL, UIActivityItemSource]`)
+/// so UIKit natively manages `NSItemProvider(contentsOf: fileURL)`, sandbox
+/// file-read extension tokens, UTI inference, and Share Sheet thumbnails across
+/// all third-party Share Extensions (Google Chat, WhatsApp, Instagram, etc.),
+/// while always supplying the complete Caption + Alt-Text and placing it on
+/// `UIPasteboard` as a safety net for extensions that drop text attachments.
 final class IosMediaSharer: NSObject {
   static let channelName = "com.ronalds1979.inclusivebible/media_sharer"
   private static let maxImageBytes: UInt64 = 20 * 1024 * 1024
@@ -60,6 +56,7 @@ final class IosMediaSharer: NSObject {
       let caption = (args["caption"] as? String) ?? ""
       let title = args["title"] as? String
       let clipboardText = args["clipboardText"] as? String
+      let skipMetadataEmbed = (args["skipMetadataEmbed"] as? Bool) ?? false
       let originX = (args["originX"] as? Double) ?? 0.0
       let originY = (args["originY"] as? Double) ?? 0.0
       let originWidth = (args["originWidth"] as? Double) ?? 1.0
@@ -79,6 +76,7 @@ final class IosMediaSharer: NSObject {
         caption: caption,
         title: title,
         clipboardText: clipboardText,
+        skipMetadataEmbed: skipMetadataEmbed,
         originRect: originRect,
         result: result
       )
@@ -86,6 +84,26 @@ final class IosMediaSharer: NSObject {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// Builds canonical `UIActivityViewController` items: native file `URL` (item 0)
+  /// paired with a minimal `UIActivityItemSource` for Caption + Alt-Text (item 1).
+  static func buildActivityItems(
+    fileURL: URL,
+    text: String,
+    subject: String?
+  ) -> [Any] {
+    var items: [Any] = [fileURL]
+    let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !cleanText.isEmpty {
+      items.append(
+        AccessibleTextActivityItemSource(
+          text: cleanText,
+          subject: subject
+        )
+      )
+    }
+    return items
   }
 
   /// Embeds Alt-Text and caption into PNG, TIFF, and XMP `dc:description` metadata atomically.
@@ -214,6 +232,7 @@ final class IosMediaSharer: NSObject {
     caption: String,
     title: String?,
     clipboardText: String?,
+    skipMetadataEmbed: Bool,
     originRect: CGRect,
     result: @escaping FlutterResult
   ) {
@@ -223,7 +242,7 @@ final class IosMediaSharer: NSObject {
     let effectiveClipboard = !cleanClipboard.isEmpty ? cleanClipboard : cleanText
 
     DispatchQueue.global(qos: .userInitiated).async {
-      if mimeType.lowercased().hasPrefix("image/png") && !cleanAlt.isEmpty {
+      if !skipMetadataEmbed && mimeType.lowercased().hasPrefix("image/png") && !cleanAlt.isEmpty {
         _ = Self.embedPngAccessibilityMetadata(
           imagePath: filePath,
           altText: cleanAlt,
@@ -243,21 +262,11 @@ final class IosMediaSharer: NSObject {
         }
 
         let fileURL = URL(fileURLWithPath: filePath)
-        let mediaSource = AccessibleMediaActivityItemSource(
+        let activityItems = Self.buildActivityItems(
           fileURL: fileURL,
-          mimeType: mimeType,
-          title: title,
-          altText: cleanAlt
+          text: cleanText,
+          subject: title
         )
-        var activityItems: [Any] = [mediaSource]
-        if !cleanText.isEmpty {
-          activityItems.append(
-            AccessibleTextActivityItemSource(
-              text: cleanText,
-              subject: title
-            )
-          )
-        }
 
         guard let topVC = Self.topViewController() else {
           result(false)
@@ -268,11 +277,6 @@ final class IosMediaSharer: NSObject {
           activityItems: activityItems,
           applicationActivities: nil
         )
-        if let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !cleanTitle.isEmpty
-        {
-          activityVC.setValue(cleanTitle, forKey: "subject")
-        }
 
         let isIpad = UIDevice.current.userInterfaceIdiom == .pad
         if isIpad, let popover = activityVC.popoverPresentationController {
@@ -323,63 +327,6 @@ final class IosMediaSharer: NSObject {
   }
 }
 
-private final class AccessibleMediaActivityItemSource: NSObject, UIActivityItemSource {
-  private let fileURL: URL
-  private let mimeType: String
-  private let title: String?
-  private let altText: String
-
-  init(fileURL: URL, mimeType: String, title: String?, altText: String) {
-    self.fileURL = fileURL
-    self.mimeType = mimeType.lowercased()
-    self.title = title
-    self.altText = altText
-    super.init()
-  }
-
-  func activityViewControllerPlaceholderItem(
-    _ activityViewController: UIActivityViewController
-  ) -> Any {
-    return fileURL
-  }
-
-  func activityViewController(
-    _ activityViewController: UIActivityViewController,
-    itemForActivityType activityType: UIActivity.ActivityType?
-  ) -> Any? {
-    return fileURL
-  }
-
-  func activityViewController(
-    _ activityViewController: UIActivityViewController,
-    dataTypeIdentifierForActivityType activityType: UIActivity.ActivityType?
-  ) -> String {
-    if mimeType.hasPrefix("video/") {
-      return UTType.mpeg4Movie.identifier
-    }
-    return UTType.png.identifier
-  }
-
-  func activityViewControllerLinkMetadata(
-    _ activityViewController: UIActivityViewController
-  ) -> LPLinkMetadata? {
-    let metadata = LPLinkMetadata()
-    metadata.originalURL = fileURL
-    metadata.url = fileURL
-    if let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
-       !cleanTitle.isEmpty
-    {
-      metadata.title = cleanTitle
-    } else if !altText.isEmpty {
-      metadata.title = altText
-    }
-    if mimeType.hasPrefix("image/"), let image = UIImage(contentsOfFile: fileURL.path) {
-      metadata.imageProvider = NSItemProvider(object: image)
-    }
-    return metadata
-  }
-}
-
 private final class AccessibleTextActivityItemSource: NSObject, UIActivityItemSource {
   private let text: String
   private let subject: String?
@@ -408,12 +355,5 @@ private final class AccessibleTextActivityItemSource: NSObject, UIActivityItemSo
     subjectForActivityType activityType: UIActivity.ActivityType?
   ) -> String {
     return subject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-  }
-
-  func activityViewControllerLinkMetadata(
-    _ activityViewController: UIActivityViewController
-  ) -> LPLinkMetadata? {
-    // Return nil so Item 1's rich media preview thumbnail is preserved in the Share Sheet.
-    return nil
   }
 }

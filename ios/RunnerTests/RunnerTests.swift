@@ -148,6 +148,33 @@ final class RunnerTests: XCTestCase {
     XCTAssertEqual(pngDict[kCGImagePropertyPNGDescription] as? String, expectedAlt)
   }
 
+  func testMediaSharerBuildsCanonicalActivityItemsWithFileUrlAndFullText() {
+    let fileURL = URL(fileURLWithPath: "/tmp/verse_sample.png")
+    let fullText = "📖 Psalm 23:1\n\nAlt-Text: Calm waters."
+    let items = IosMediaSharer.buildActivityItems(
+      fileURL: fileURL,
+      text: fullText,
+      subject: "Psalm 23:1"
+    )
+
+    XCTAssertEqual(items.count, 2)
+    XCTAssertEqual(items[0] as? URL, fileURL)
+    guard let textSource = items[1] as? UIActivityItemSource else {
+      XCTFail("Expected UIActivityItemSource as second item")
+      return
+    }
+    let dummyVC = UIActivityViewController(activityItems: [], applicationActivities: nil)
+    XCTAssertEqual(textSource.activityViewControllerPlaceholderItem(dummyVC) as? String, fullText)
+    XCTAssertEqual(
+      textSource.activityViewController(dummyVC, itemForActivityType: .message) as? String,
+      fullText
+    )
+    XCTAssertEqual(
+      textSource.activityViewController?(dummyVC, subjectForActivityType: .mail),
+      "Psalm 23:1"
+    )
+  }
+
   func testVideoMuxerAlignsDimensionsAndValidatesImageMagicBytes() {
     XCTAssertEqual(VerseVideoMuxer.alignTo16(1), 16)
     XCTAssertEqual(VerseVideoMuxer.alignTo16(1080), 1088)
