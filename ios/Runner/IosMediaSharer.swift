@@ -125,7 +125,12 @@ final class IosMediaSharer: NSObject {
       return false
     }
 
+    // 🛡️ Sentinel: Verify image pixel dimensions before full CGImage decode to prevent pixel-bomb OOMs
     guard let imageSource = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
+          let w = props[kCGImagePropertyPixelWidth] as? Int,
+          let h = props[kCGImagePropertyPixelHeight] as? Int,
+          w > 0, h > 0, w <= 16_384, h <= 16_384, w <= 64_000_000 / h,
           let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
     else {
       return false

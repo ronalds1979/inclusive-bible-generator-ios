@@ -116,8 +116,10 @@ final class OnDeviceImageDescriber {
       source = CGImageSourceCreateWithData(bytes as CFData, nil)
     } else if let path = imagePath, !path.isEmpty {
       let fm = FileManager.default
+      // 🛡️ Sentinel: Reject symbolic links before opening local image paths
       guard fm.fileExists(atPath: path),
             let attrs = try? fm.attributesOfItem(atPath: path),
+            (attrs[.type] as? FileAttributeType) != .typeSymbolicLink,
             let fileSize = attrs[.size] as? UInt64,
             fileSize > 0,
             fileSize <= UInt64(maxImageBytes)
