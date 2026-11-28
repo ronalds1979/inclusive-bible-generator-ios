@@ -748,8 +748,24 @@ final class IosTtsAudioExporter: NSObject, AVSpeechSynthesizerDelegate {
           sampleRate: UInt32(detectedSampleRate.rounded()),
           channels: 1
         )
+        let fm = FileManager.default
         let outURL = URL(fileURLWithPath: outputPath)
-        try? FileManager.default.removeItem(at: outURL)
+        // 🛡️ Sentinel: Refuse writing synthesized WAV output through a symbolic link and avoid leaking raw OS error strings
+        if let outAttrs = try? fm.attributesOfItem(atPath: outputPath),
+           (outAttrs[.type] as? FileAttributeType) == .typeSymbolicLink
+        {
+          DispatchQueue.main.async {
+            result(
+              FlutterError(
+                code: "unsafe_output_path",
+                message: "Refusing to write WAV through symbolic link.",
+                details: nil
+              )
+            )
+          }
+          return
+        }
+        try? fm.removeItem(at: outURL)
         try wavData.write(to: outURL, options: .atomic)
         DispatchQueue.main.async {
           result(outputPath)
@@ -759,7 +775,7 @@ final class IosTtsAudioExporter: NSObject, AVSpeechSynthesizerDelegate {
           result(
             FlutterError(
               code: "write_failed",
-              message: error.localizedDescription,
+              message: "Failed to write synthesized WAV file.",
               details: nil
             )
           )

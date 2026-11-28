@@ -78,7 +78,10 @@ class GetBibleAPI {
       FlutterSecureStorage();
 
   static final RegExp _yvKeyRegExp = RegExp(r'^[A-Za-z0-9\-_.:]{8,128}$');
-  static final RegExp _bibleIdRegExp = RegExp(r'^[a-zA-Z0-9:_-]{1,32}$');
+  // 🛡️ Sentinel: Only allow `yv:<digits>` or safe alphanumeric slugs so colons and negative IDs are rejected up front
+  static final RegExp _bibleIdRegExp = RegExp(
+    r'^(?:yv:\d{1,12}|[a-zA-Z0-9_-]{1,32})$',
+  );
   // ⚡ Bolt: Hoist validation and control-character RegExps to static finals so hot loops avoid recompiling patterns
   static final RegExp _isoLangRegExp = RegExp(r'^[a-z]{2}$');
   static final RegExp _youVersionIdRegExp = RegExp(r'^\d{1,12}$');
@@ -738,7 +741,9 @@ class GetBibleAPI {
     // if `bibleId` is a `yv:<id>` version OR if `effectiveYvKey` is set for a mapped version
     int? yvBibleId;
     if (normalizedId.startsWith("yv:")) {
-      yvBibleId = int.tryParse(normalizedId.substring(3));
+      final int? parsedYvId = int.tryParse(normalizedId.substring(3));
+      if (parsedYvId == null || parsedYvId <= 0) return null;
+      yvBibleId = parsedYvId;
     } else if (effectiveYvKey.isNotEmpty &&
         _youVersionIdMap.containsKey(normalizedId)) {
       yvBibleId = _youVersionIdMap[normalizedId];
@@ -893,7 +898,9 @@ class GetBibleAPI {
                           ))
                       ? "$rvr1960Superscription\n$cleaned"
                       : cleaned;
-                  if (vNum != null) byVerse[vNum] = verseText;
+                  if (vNum != null && vNum >= 1 && vNum <= 200) {
+                    byVerse[vNum] = verseText;
+                  }
                   if (fullBuf.isNotEmpty) fullBuf.write(' ');
                   fullBuf.write(verseText);
                 }
@@ -1163,9 +1170,12 @@ class GetBibleAPI {
         return const [];
       }
 
+      // 🛡️ Sentinel: Enforce chapter/verse bounds and cap output size regardless of upstream payload length
+      final int maxMatches = limit.clamp(1, 25);
       final List<String> canonicalBooks = getCanonicalBooks(langPrefix);
       final List<BibleSearchResult> matches = [];
       for (final item in rawResults) {
+        if (matches.length >= maxMatches) break;
         if (item is! Map) continue;
         final int? bookNr = item['book'] is int
             ? item['book'] as int
@@ -1181,7 +1191,11 @@ class GetBibleAPI {
             bookNr < 1 ||
             bookNr > canonicalBooks.length ||
             chapter == null ||
+            chapter < 1 ||
+            chapter > 150 ||
             verse == null ||
+            verse < 1 ||
+            verse > 200 ||
             cleaned.isEmpty) {
           continue;
         }
