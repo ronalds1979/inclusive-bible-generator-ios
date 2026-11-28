@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'image_validation.dart';
 
 enum GeminiHandoffTask { devotionalCaption, customBackground }
 
@@ -12,6 +13,13 @@ enum GeminiHandoffTask { devotionalCaption, customBackground }
 class GeminiHandoffService {
   static final Uri geminiAppUri = Uri.parse('https://gemini.google.com/app');
   static const ui.Rect _defaultShareOrigin = ui.Rect.fromLTWH(0, 0, 1, 1);
+  static const int maxVersePromptChars = 5000;
+  static const int maxReferencePromptChars = 100;
+  static const int maxShareImageBytes = 20 * 1024 * 1024;
+  static final RegExp _unsafePromptCharsRegExp = RegExp(
+    r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u200E\u200F\u202A-\u202E\u2066-\u2069]',
+  );
+  static final RegExp _safeAspectRatioRegExp = RegExp(r'^\d{1,2}:\d{1,2}$');
 
   final Future<void> Function(String text, String? imagePath)? _shareHandler;
   final Future<bool> Function(Uri uri)? _launchHandler;
@@ -36,26 +44,36 @@ class GeminiHandoffService {
     required GeminiHandoffTask task,
   }) {
     final String normalized = _normalizeLang(lang);
-    final String cleanVerse = verse.trim();
-    final String cleanRef = reference.trim();
+    // 🛡️ Sentinel: Strip C0/C1 control and Unicode Bidi override chars and bound lengths before external share/clipboard handoff
+    final String strippedVerse = verse.replaceAll(_unsafePromptCharsRegExp, '').trim();
+    final String cleanVerse = strippedVerse.length > maxVersePromptChars
+        ? strippedVerse.substring(0, maxVersePromptChars)
+        : strippedVerse;
+    final String strippedRef = reference.replaceAll(_unsafePromptCharsRegExp, '').trim();
+    final String cleanRef = strippedRef.length > maxReferencePromptChars
+        ? strippedRef.substring(0, maxReferencePromptChars)
+        : strippedRef;
+    final String safeRatio = _safeAspectRatioRegExp.hasMatch(aspectRatio.trim())
+        ? aspectRatio.trim()
+        : '4:5';
 
     if (task == GeminiHandoffTask.customBackground) {
       switch (normalized) {
         case 'pt-BR':
           return 'Crie uma imagem de fundo serena e sem nenhum texto na imagem '
-              '(proporção $aspectRatio) inspirada neste versículo bíblico:\n'
+              '(proporção $safeRatio) inspirada neste versículo bíblico:\n'
               '"$cleanVerse" — $cleanRef\n\n'
               'Use iluminação suave e uma área calma com bom contraste para '
               'sobrepor texto legível em um cartão acessível.';
         case 'es':
           return 'Crea una imagen de fondo serena y sin texto en la imagen '
-              '(relación de aspecto $aspectRatio) inspirada en este versículo bíblico:\n'
+              '(relación de aspecto $safeRatio) inspirada en este versículo bíblico:\n'
               '"$cleanVerse" — $cleanRef\n\n'
               'Usa iluminación suave y un área tranquila con buen contraste para '
               'superponer texto legible en una tarjeta accesible.';
         default:
           return 'Create a serene, text-free background image '
-              '(aspect ratio $aspectRatio) inspired by this Bible verse:\n'
+              '(aspect ratio $safeRatio) inspired by this Bible verse:\n'
               '"$cleanVerse" — $cleanRef\n\n'
               'Use soft lighting and a calm, uncluttered area with good contrast '
               'so overlaid verse text stays accessible and easy to read.';
@@ -91,6 +109,34 @@ class GeminiHandoffService {
     }
   }
 
+  /// Validates that [imagePath] is a non-symlink regular raster image within [maxShareImageBytes].
+  @visibleForTesting
+  static Future<String?> resolveSafeShareImagePath(String? imagePath) async {
+    if (imagePath == null) return null;
+    final String trimmed = imagePath.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      // 🛡️ Sentinel: Reject symlinks, non-files, oversized files, and non-raster payloads before external share
+      final FileSystemEntityType entityType = await FileSystemEntity.type(
+        trimmed,
+        followLinks: false,
+      );
+      if (entityType != FileSystemEntityType.file) return null;
+      final File file = File(trimmed);
+      final int fileSize = await file.length();
+      if (fileSize <= 0 || fileSize > maxShareImageBytes) return null;
+      final List<int> headerBytes = await file
+          .openRead(0, 16)
+          .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
+      if (!isValidRasterImageBytes(Uint8List.fromList(headerBytes))) {
+        return null;
+      }
+      return file.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Opens the native iOS/iPadOS share sheet (`UIActivityViewController`) with
   /// the prompt (and optional background image) so the user can hand it directly
   /// to the Gemini iOS app or Shortcuts.
@@ -105,11 +151,9 @@ class GeminiHandoffService {
         return true;
       }
       final List<XFile> files = [];
-      if (imagePath != null && imagePath.trim().isNotEmpty) {
-        final File file = File(imagePath);
-        if (await file.exists()) {
-          files.add(XFile(file.path));
-        }
+      final String? safePath = await resolveSafeShareImagePath(imagePath);
+      if (safePath != null) {
+        files.add(XFile(safePath));
       }
       await SharePlus.instance.share(
         ShareParams(

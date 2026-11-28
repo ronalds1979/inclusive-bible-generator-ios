@@ -2,3 +2,9 @@
 **Vulnerability:** `VerseVideoMuxer` on iOS checked `audioSize > 44` without an upper byte bound or symlink rejection, `Info.plist` included cleartext `http` in `LSApplicationQueriesSchemes`, `GetBibleAPI.fetchYouVersionBibles` interpolated `langPrefix` without a 2-letter ISO allowlist, and `cleanVerseText` did not strip Unicode Bidi override or C0/C1 control characters.
 **Learning:** Native platform channel file paths and external API response text cross trust boundaries independently of Flutter UI widgets and must enforce explicit file-type/size bounds and scheme/character allowlists.
 **Prevention:** Reject symlinks and oversized audio inputs in native Swift media handlers, restrict `LSApplicationQueriesSchemes` and `launchUrl` to `https`, validate `langPrefix` against `^[a-z]{2}$`, and strip Bidi/control code points in `cleanVerseText`.
+
+
+## 2026-11-29 - Handoff Prompt Injection/Symlink Share & Unsafe JSON Style Casts
+**Vulnerability:** `GeminiHandoffService.buildPrompt` interpolated unsanitized/unbounded `verse`, `reference`, and `aspectRatio` strings, `shareToGemini` checked only `file.exists()` (following symlinks and non-raster files), and `VerseTextStyleOptions.fromJson` used unsafe `as num?` casts without `isFinite` checks.
+**Learning:** Cross-app handoff prompts and share-sheet attachments cross external trust boundaries, while unguarded `as num?` casts and `NaN`/`Infinity` values in persisted JSON crash startup restoration.
+**Prevention:** Strip C0/C1 control and Unicode Bidi chars and cap prompt fields in `GeminiHandoffService`, validate share attachments with `followLinks: false` + size + magic-byte checks, and type-check `is num` + `isFinite` in `fromJson` parsers.
