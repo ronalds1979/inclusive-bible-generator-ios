@@ -311,5 +311,7 @@
   "bible_pill_prefix": "Biblia",
   "app_pill_prefix": "App",
   "preview_show_btn": "Ampliar",
-  "preview_hide_tooltip": "Contraer vista previa"
+  "preview_hide_tooltip": "Contraer vista previa",
+  "copied_btn": "¡Copiado!",
+  "verse_search_results_count": "{count} versículos encontrados"
 }

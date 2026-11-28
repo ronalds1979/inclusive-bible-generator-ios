@@ -1408,7 +1408,27 @@ class _MyHomePageState extends State<MyHomePage> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         )
-                      else
+                      else ...[
+                        Semantics(
+                          liveRegion: true,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 6.0),
+                            child: Text(
+                              generator.getLocaleString(
+                                lang,
+                                "verse_search_results_count",
+                                kwargs: {"count": "${results.length}"},
+                              ),
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                        ),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxHeight: 260),
                           child: ListView.separated(
@@ -1444,6 +1464,7 @@ class _MyHomePageState extends State<MyHomePage> {
                             },
                           ),
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -5685,7 +5706,12 @@ class _MyHomePageState extends State<MyHomePage> {
                               : null,
                         ),
                         label: Text(
-                          generator.getLocaleString(lang, "copy_alt_text_btn"),
+                          generator.getLocaleString(
+                            lang,
+                            _copiedField == "alt"
+                                ? "copied_btn"
+                                : "copy_alt_text_btn",
+                          ),
                         ),
                       ),
                       if (_geminiNanoAvailability.isCompatible &&
@@ -5765,7 +5791,12 @@ class _MyHomePageState extends State<MyHomePage> {
                           : null,
                     ),
                     label: Text(
-                      generator.getLocaleString(lang, "copy_caption_btn"),
+                      generator.getLocaleString(
+                        lang,
+                        _copiedField == "caption"
+                            ? "copied_btn"
+                            : "copy_caption_btn",
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -6382,7 +6413,12 @@ class _MyHomePageState extends State<MyHomePage> {
                               )
                             : const Icon(Icons.share),
                         label: Text(
-                          generator.getLocaleString(lang, "generate_btn"),
+                          generator.getLocaleString(
+                            lang,
+                            isGenerating
+                                ? "generating_content_msg"
+                                : "generate_btn",
+                          ),
                         ),
                       );
                     },
