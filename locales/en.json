@@ -313,5 +313,6 @@
   "preview_show_btn": "Expand",
   "preview_hide_tooltip": "Collapse preview",
   "copied_btn": "Copied!",
-  "verse_search_results_count": "{count} verses found"
+  "verse_search_results_count": "{count} verses found",
+  "book_search_results_count": "{count} books found"
 }

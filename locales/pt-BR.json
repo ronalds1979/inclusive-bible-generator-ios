@@ -313,5 +313,6 @@
   "preview_show_btn": "Ampliar",
   "preview_hide_tooltip": "Recolher prévia",
   "copied_btn": "Copiado!",
-  "verse_search_results_count": "{count} versículos encontrados"
+  "verse_search_results_count": "{count} versículos encontrados",
+  "book_search_results_count": "{count} livros encontrados"
 }

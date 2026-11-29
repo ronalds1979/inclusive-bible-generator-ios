@@ -2357,42 +2357,77 @@ class _MyHomePageState extends State<MyHomePage> {
                                   ),
                                 ),
                               )
-                            : ListView.builder(
-                                controller: scrollController,
-                                itemCount: filtered.length,
-                                itemBuilder: (context, index) {
-                                  final String book = filtered[index];
-                                  final bool isSelected = book == selectedBook;
-                                  return ListTile(
-                                    selected: isSelected,
-                                    title: Text(
-                                      book,
-                                      style: TextStyle(
-                                        fontWeight: isSelected
-                                            ? FontWeight.bold
-                                            : FontWeight.normal,
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (query.isNotEmpty)
+                                    Semantics(
+                                      liveRegion: true,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 6.0,
+                                        ),
+                                        child: Text(
+                                          generator.getLocaleString(
+                                            lang,
+                                            "book_search_results_count",
+                                            kwargs: {
+                                              "count": "${filtered.length}",
+                                            },
+                                          ),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelMedium
+                                              ?.copyWith(
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
                                       ),
                                     ),
-                                    trailing: isSelected
-                                        ? Icon(
-                                            Icons.check,
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
-                                          )
-                                        : null,
-                                    onTap: () {
-                                      setState(() {
-                                        selectedBook = book;
-                                        selectedChapter = 1;
-                                        selectedVerse = 1;
-                                        selectedEndVerse = null;
-                                        _onQuickReferenceChanged();
-                                      });
-                                      Navigator.of(sheetContext).pop();
-                                    },
-                                  );
-                                },
+                                  Expanded(
+                                    child: ListView.builder(
+                                      controller: scrollController,
+                                      itemCount: filtered.length,
+                                      itemBuilder: (context, index) {
+                                        final String book = filtered[index];
+                                        final bool isSelected =
+                                            book == selectedBook;
+                                        return ListTile(
+                                          selected: isSelected,
+                                          title: Text(
+                                            book,
+                                            style: TextStyle(
+                                              fontWeight: isSelected
+                                                  ? FontWeight.bold
+                                                  : FontWeight.normal,
+                                            ),
+                                          ),
+                                          trailing: isSelected
+                                              ? Icon(
+                                                  Icons.check,
+                                                  color: Theme.of(
+                                                    context,
+                                                  ).colorScheme.primary,
+                                                )
+                                              : null,
+                                          onTap: () {
+                                            setState(() {
+                                              selectedBook = book;
+                                              selectedChapter = 1;
+                                              selectedVerse = 1;
+                                              selectedEndVerse = null;
+                                              _onQuickReferenceChanged();
+                                            });
+                                            Navigator.of(sheetContext).pop();
+                                          },
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
                               ),
                       ),
                     ],
