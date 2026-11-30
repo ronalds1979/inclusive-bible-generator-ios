@@ -3551,6 +3551,34 @@ class _MyHomePageState extends State<MyHomePage> {
                     ),
                     onPressed: () => Navigator.of(dialogContext).pop(),
                   ),
+                  actions: [
+                    ValueListenableBuilder<double>(
+                      valueListenable: _yOffsetNotifier,
+                      builder: (context, offsetValue, _) {
+                        if (offsetValue.round() == 0) {
+                          return const SizedBox.shrink();
+                        }
+                        return TextButton.icon(
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                          ),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            _yOffsetNotifier.value = 0.0;
+                          },
+                          icon: const ExcludeSemantics(
+                            child: Icon(Icons.vertical_align_center, size: 18),
+                          ),
+                          label: Text(
+                            generator.getLocaleString(
+                              lang,
+                              "reset_position_btn",
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ),
                 body: SafeArea(
                   child: Column(
@@ -3828,6 +3856,18 @@ class _MyHomePageState extends State<MyHomePage> {
     );
   }
 
+  Object? _cachedContrastKey;
+  ({
+    double fgLuminance,
+    double contrastRatio,
+    bool lowContrast,
+    bool cvdLowContrast,
+    bool isAaa,
+    double cvdMinRatio,
+    VisionSimulationMode worstCvdMode,
+    ({double yOffset, double ratio})? bestPlacement,
+  })? _cachedContrastResult;
+
   Widget _buildContrastWarningCard(String lang, {required int tabIndex}) {
     return AnimatedBuilder(
       animation: _contrastListenable,
@@ -3838,46 +3878,108 @@ class _MyHomePageState extends State<MyHomePage> {
         }
         final double dimValue = _backgroundDimNotifier.value;
         final Color currentFontColor = _fontColorNotifier.value;
-        final double fgLuminance = currentFontColor.computeLuminance();
         final VerseTextStyleOptions style = _textStyleNotifier.value;
+        final double currentYOffset = _yOffsetNotifier.value;
+        // ⚡ Bolt: Contrast/CVD math only depends on yOffset through the 3 vertical
+        // colour bands (< -55, -55..55, > 55) and the footprint grid rows [r0, r1]
+        // that worstCaseFootprintLuminance() spans (same formula as contrast_sampler.dart).
+        // Keying on those discrete values lets 60Hz yOffset drags reuse the cached
+        // analysis in O(1) while staying bit-for-bit identical to a full recompute.
+        final BackgroundLuminanceProfile? profile = _sampledBgProfile;
+        int yBand = 0;
+        int gridR0 = -1;
+        int gridR1 = -1;
+        if (profile != null) {
+          yBand = currentYOffset < -55.0 ? -1 : (currentYOffset > 55.0 ? 1 : 0);
+          final int rows = profile.gridRows;
+          if (rows > 0) {
+            final double centerNormY =
+                (0.5 + (currentYOffset / 300.0)).clamp(0.08, 0.92);
+            const double halfH = 0.22;
+            gridR0 = ((centerNormY - halfH) * rows).floor().clamp(0, rows - 1);
+            gridR1 = ((centerNormY + halfH) * rows).floor().clamp(
+              gridR0,
+              rows - 1,
+            );
+          }
+        }
+        final Object contrastKey = (
+          dimValue,
+          currentFontColor.toARGB32(),
+          style.backdrop,
+          yBand,
+          gridR0,
+          gridR1,
+          profile,
+          customImagePath,
+          selectedBackground,
+        );
 
-        final double effectiveBgLum = _effectiveBackgroundLuminance();
-        final double contrastRatio = VersePreviewCard.computeWcagContrastRatio(
-          fgLuminance,
-          effectiveBgLum,
-        );
-        final Color approxBgColor = _effectiveBackgroundColor(effectiveBgLum);
-        final cvdCheck = ColorAccessibility.worstCaseCvdContrast(
-          textColor: currentFontColor,
-          backgroundColor: approxBgColor,
-        );
+        var cached = _cachedContrastResult;
+        if (cached == null || _cachedContrastKey != contrastKey) {
+          final double fgLum = currentFontColor.computeLuminance();
+          final double effectiveBgLum = _effectiveBackgroundLuminance();
+          final double ratio = VersePreviewCard.computeWcagContrastRatio(
+            fgLum,
+            effectiveBgLum,
+          );
+          final bool low = ratio < 4.5;
+          // ⚡ Bolt: Skip the CVD simulation pass when normal contrast is already < 4.5
+          // (the CVD warning only renders when normal contrast passes).
+          double cvdMinRatio = ratio;
+          VisionSimulationMode worstCvdMode = VisionSimulationMode.protanopia;
+          if (!low) {
+            final cvdCheck = ColorAccessibility.worstCaseCvdContrast(
+              textColor: currentFontColor,
+              backgroundColor: _effectiveBackgroundColor(effectiveBgLum),
+            );
+            cvdMinRatio = cvdCheck.minRatio;
+            worstCvdMode = cvdCheck.worstMode;
+          }
+          cached = (
+            fgLuminance: fgLum,
+            contrastRatio: ratio,
+            lowContrast: low,
+            cvdLowContrast: !low && cvdMinRatio < 4.5,
+            isAaa: ratio >= 7.0 && cvdMinRatio >= 7.0,
+            cvdMinRatio: cvdMinRatio,
+            worstCvdMode: worstCvdMode,
+            bestPlacement:
+                (profile != null && style.backdrop == VerseTextBackdrop.none)
+                ? profile.bestPlacementFor(
+                    fontColor: currentFontColor,
+                    dim: dimValue,
+                  )
+                : null,
+          );
+          _cachedContrastKey = contrastKey;
+          _cachedContrastResult = cached;
+        }
+
+        final double fgLuminance = cached.fgLuminance;
+        final double contrastRatio = cached.contrastRatio;
         final String ratioStr = contrastRatio.toStringAsFixed(1);
-        final bool lowContrast = contrastRatio < 4.5;
-        final bool cvdLowContrast = !lowContrast && cvdCheck.minRatio < 4.5;
-        final bool isAaa = contrastRatio >= 7.0 && cvdCheck.minRatio >= 7.0;
+        final bool lowContrast = cached.lowContrast;
+        final bool cvdLowContrast = cached.cvdLowContrast;
+        final bool isAaa = cached.isAaa;
 
         ({double yOffset, double ratio})? smartPlacement;
-        if (_sampledBgProfile != null &&
-            style.backdrop == VerseTextBackdrop.none) {
-          final candidate = _sampledBgProfile!.bestPlacementFor(
-            fontColor: currentFontColor,
-            dim: dimValue,
-          );
-          if (candidate.ratio >= contrastRatio + 0.8 &&
-              (candidate.yOffset - _yOffsetNotifier.value).abs() > 25.0) {
-            smartPlacement = candidate;
-          }
+        final candidate = cached.bestPlacement;
+        if (candidate != null &&
+            candidate.ratio >= contrastRatio + 0.8 &&
+            (candidate.yOffset - currentYOffset).abs() > 25.0) {
+          smartPlacement = candidate;
         }
 
         if (cvdLowContrast) {
           final String modeName = generator.getLocaleString(
             lang,
-            cvdCheck.worstMode.localeKey,
+            cached.worstCvdMode.localeKey,
           );
           final String cvdMsg = generator
               .getLocaleString(lang, "cvd_contrast_warning")
               .replaceAll("{mode}", modeName)
-              .replaceAll("{ratio}", cvdCheck.minRatio.toStringAsFixed(1));
+              .replaceAll("{ratio}", cached.cvdMinRatio.toStringAsFixed(1));
           return Semantics(
             liveRegion: true,
             child: Padding(
@@ -5066,20 +5168,22 @@ class _MyHomePageState extends State<MyHomePage> {
                                 ),
                               ),
                               content: SingleChildScrollView(
-                                child: ValueListenableBuilder<Color>(
-                                  valueListenable: _fontColorNotifier,
-                                  builder: (context, pickedColor, _) {
-                                    final String liveName =
-                                        ColorAccessibility.describeColorName(
-                                          pickedColor,
-                                          lang,
-                                        );
-                                    return Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Semantics(
+                                // ⚡ Bolt: Scope ValueListenableBuilder solely to the live color-name label so 60Hz
+                                // pointer drags do not rebuild ColorPicker or trigger didUpdateWidget HSV conversions.
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    ValueListenableBuilder<Color>(
+                                      valueListenable: _fontColorNotifier,
+                                      builder: (context, pickedColor, _) {
+                                        final String liveName =
+                                            ColorAccessibility.describeColorName(
+                                              pickedColor,
+                                              lang,
+                                            );
+                                        return Semantics(
                                           liveRegion: true,
                                           child: Text(
                                             generator
@@ -5095,22 +5199,22 @@ class _MyHomePageState extends State<MyHomePage> {
                                               fontWeight: FontWeight.w600,
                                             ),
                                           ),
-                                        ),
-                                        const SizedBox(height: 10),
-                                        ColorPicker(
-                                          pickerColor: pickedColor,
-                                          enableAlpha: false,
-                                          hexInputBar: true,
-                                          labelTypes: const [
-                                            ColorLabelType.rgb,
-                                            ColorLabelType.hex,
-                                          ],
-                                          onColorChanged: (c) =>
-                                              _fontColorNotifier.value = c,
-                                        ),
+                                        );
+                                      },
+                                    ),
+                                    const SizedBox(height: 10),
+                                    ColorPicker(
+                                      pickerColor: previousColor,
+                                      enableAlpha: false,
+                                      hexInputBar: true,
+                                      labelTypes: const [
+                                        ColorLabelType.rgb,
+                                        ColorLabelType.hex,
                                       ],
-                                    );
-                                  },
+                                      onColorChanged: (c) =>
+                                          _fontColorNotifier.value = c,
+                                    ),
+                                  ],
                                 ),
                               ),
                               actions: <Widget>[
