@@ -20,7 +20,8 @@ Future<void> pruneTransientFiles(
         ? _normalizePath(excludePath)
         : null;
     final DateTime cutoff = DateTime.now().subtract(maxAge);
-    await for (final FileSystemEntity entity in dir.list()) {
+    // 🛡️ Sentinel: Disable symlink following during transient file cleanup so links inside temp cannot redirect deletions
+    await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
       if (entity is! File) continue;
       if (normalizedExclude != null &&
           _normalizePath(entity.path) == normalizedExclude) {
