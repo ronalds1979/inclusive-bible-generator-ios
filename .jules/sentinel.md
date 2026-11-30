@@ -8,3 +8,9 @@
 **Vulnerability:** `GeminiHandoffService.buildPrompt` interpolated unsanitized/unbounded `verse`, `reference`, and `aspectRatio` strings, `shareToGemini` checked only `file.exists()` (following symlinks and non-raster files), and `VerseTextStyleOptions.fromJson` used unsafe `as num?` casts without `isFinite` checks.
 **Learning:** Cross-app handoff prompts and share-sheet attachments cross external trust boundaries, while unguarded `as num?` casts and `NaN`/`Infinity` values in persisted JSON crash startup restoration.
 **Prevention:** Strip C0/C1 control and Unicode Bidi chars and cap prompt fields in `GeminiHandoffService`, validate share attachments with `followLinks: false` + size + magic-byte checks, and type-check `is num` + `isFinite` in `fromJson` parsers.
+
+
+## 2026-11-29 - Missing Control & Bidi Sanitization in Generator.generateTexts
+**Vulnerability:** `Generator.generateTexts()` (`lib/generator.dart`) interpolated raw `verse`, `reference`, and `customDescription` directly into `altText` and `caption` without stripping C0/C1 control characters or Unicode Bidi overrides/isolates or capping lengths.
+**Learning:** On iOS, `IosMediaSharer.swift` embeds `altText` and `caption` into PNG/TIFF/XMP XML metadata and copies them to `UIPasteboard`, so unsanitized C0 control characters (illegal in XML 1.0) and Bidi overrides cross metadata and clipboard boundaries.
+**Prevention:** Enforce `Generator.sanitizeText()` with `maxVerseChars`, `maxReferenceChars`, and `maxCustomDescriptionChars` inside `Generator.generateTexts()`.

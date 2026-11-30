@@ -740,4 +740,38 @@ void main() {
       }
     },
   );
+
+  test(
+    'Generator.generateTexts strips control/Bidi chars and bounds input lengths',
+    () async {
+      final generator = Generator();
+      generator.locales = {
+        'en': {
+          'default_description': 'Scenic background',
+          'alt_text_template': '{description} | {verse} ({reference})',
+          'caption_template': '{verse} — {reference}',
+        },
+      };
+
+      final texts = await generator.generateTexts(
+        'en',
+        'Peace\u202E\x07\x1B${'a' * 5200}',
+        'John\u2066 14:27${'b' * 150}',
+        customDescription: 'Calm\u200E\x00 sky${'c' * 2200}',
+      );
+
+      final String altText = texts['altText']!;
+      final String caption = texts['caption']!;
+      for (final output in [altText, caption]) {
+        expect(output.contains('\u202E'), isFalse);
+        expect(output.contains('\u2066'), isFalse);
+        expect(output.contains('\u200E'), isFalse);
+        expect(output.contains('\x07'), isFalse);
+        expect(output.contains('\x1B'), isFalse);
+        expect(output.contains('\x00'), isFalse);
+      }
+      expect(altText.startsWith('Calm sky'), isTrue);
+      expect(caption.length, lessThanOrEqualTo(5000 + 100 + 10));
+    },
+  );
 }

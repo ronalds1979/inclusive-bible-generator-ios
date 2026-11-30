@@ -3,6 +3,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
 class Generator {
+  static const int maxVerseChars = 5000;
+  static const int maxReferenceChars = 100;
+  static const int maxCustomDescriptionChars = 2000;
+  // 🛡️ Sentinel: Strip C0/C1 control chars (preserving \t, \n, \r) and Unicode Bidi overrides/isolates
+  static final RegExp _unsafeTextCharsRegExp = RegExp(
+    r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u200E\u200F\u202A-\u202E\u2066-\u2069]',
+  );
+
+  static String sanitizeText(String text, {int? maxLength}) {
+    final String cleaned = text.replaceAll(_unsafeTextCharsRegExp, '');
+    if (maxLength != null && cleaned.length > maxLength) {
+      return cleaned.substring(0, maxLength);
+    }
+    return cleaned;
+  }
+
   Map<String, Map<String, dynamic>> locales = {};
   static final RegExp _templateRegex = RegExp(r'\{([^}]+)\}');
   static const Map<String, String> _langAliasMap = {
@@ -60,23 +76,33 @@ class Generator {
     String reference, {
     String? customDescription,
   }) async {
-    final String description =
-        (customDescription != null && customDescription.trim().isNotEmpty)
-        ? customDescription.trim()
+    final String safeVerse = sanitizeText(verse, maxLength: maxVerseChars);
+    final String safeReference = sanitizeText(
+      reference,
+      maxLength: maxReferenceChars,
+    );
+    final String cleanCustomDesc = customDescription != null
+        ? sanitizeText(
+            customDescription,
+            maxLength: maxCustomDescriptionChars,
+          ).trim()
+        : '';
+    final String description = cleanCustomDesc.isNotEmpty
+        ? cleanCustomDesc
         : getLocaleString(lang, "default_description");
     final String altText = getLocaleString(
       lang,
       "alt_text_template",
       kwargs: {
         "description": description,
-        "verse": verse,
-        "reference": reference,
+        "verse": safeVerse,
+        "reference": safeReference,
       },
     );
     final String caption = getLocaleString(
       lang,
       "caption_template",
-      kwargs: {"verse": verse, "reference": reference},
+      kwargs: {"verse": safeVerse, "reference": safeReference},
     );
     return {"altText": altText, "caption": caption};
   }
