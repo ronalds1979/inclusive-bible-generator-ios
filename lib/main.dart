@@ -2417,14 +2417,17 @@ class _MyHomePageState extends State<MyHomePage> {
                                             ),
                                           ),
                                           trailing: isSelected
-                                              ? Icon(
-                                                  Icons.check,
-                                                  color: Theme.of(
-                                                    context,
-                                                  ).colorScheme.primary,
+                                              ? ExcludeSemantics(
+                                                  child: Icon(
+                                                    Icons.check,
+                                                    color: Theme.of(
+                                                      context,
+                                                    ).colorScheme.primary,
+                                                  ),
                                                 )
                                               : null,
                                           onTap: () {
+                                            HapticFeedback.selectionClick();
                                             setState(() {
                                               selectedBook = book;
                                               selectedChapter = 1;
@@ -3220,6 +3223,18 @@ class _MyHomePageState extends State<MyHomePage> {
         .join(' ');
   }
 
+  void _clearCustomBackground({String? selectedBg}) {
+    setState(() {
+      if (selectedBg != null) {
+        selectedBackground = selectedBg;
+      }
+      customImagePath = null;
+      _onDeviceImageDescription = null;
+      _imageDescriptionController.clear();
+    });
+    unawaited(_sampleCurrentBackgroundLuminance());
+  }
+
   Widget _buildBackgroundTab(String lang) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3250,13 +3265,9 @@ class _MyHomePageState extends State<MyHomePage> {
                   ),
                   items: _getBackgroundDropdownItems(),
                   onChanged: (v) {
-                    setState(() {
-                      selectedBackground = v!;
-                      customImagePath = null;
-                      _onDeviceImageDescription = null;
-                      _imageDescriptionController.clear();
-                    });
-                    unawaited(_sampleCurrentBackgroundLuminance());
+                    if (v != null) {
+                      _clearCustomBackground(selectedBg: v);
+                    }
                   },
                 ),
               ),
@@ -3269,6 +3280,22 @@ class _MyHomePageState extends State<MyHomePage> {
               icon: const Icon(Icons.photo_library, size: 18),
               label: Text(generator.getLocaleString(lang, "custom_image_btn")),
             ),
+            if (customImagePath != null)
+              IconButton(
+                constraints: const BoxConstraints(
+                  minWidth: 48,
+                  minHeight: 48,
+                ),
+                icon: const Icon(Icons.close),
+                tooltip: generator.getLocaleString(
+                  lang,
+                  "clear_custom_image_tooltip",
+                ),
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  _clearCustomBackground();
+                },
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -3351,13 +3378,7 @@ class _MyHomePageState extends State<MyHomePage> {
                     borderRadius: BorderRadius.circular(8),
                     onTap: () {
                       HapticFeedback.selectionClick();
-                      setState(() {
-                        selectedBackground = bgName;
-                        customImagePath = null;
-                        _onDeviceImageDescription = null;
-                        _imageDescriptionController.clear();
-                      });
-                      unawaited(_sampleCurrentBackgroundLuminance());
+                      _clearCustomBackground(selectedBg: bgName);
                     },
                     child: Container(
                       width: 68,

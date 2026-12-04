@@ -314,5 +314,6 @@
   "preview_hide_tooltip": "Recolher prévia",
   "copied_btn": "Copiado!",
   "verse_search_results_count": "{count} versículos encontrados",
-  "book_search_results_count": "{count} livros encontrados"
+  "book_search_results_count": "{count} livros encontrados",
+  "clear_custom_image_tooltip": "Voltar para o fundo integrado"
 }
