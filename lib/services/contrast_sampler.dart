@@ -367,8 +367,13 @@ class ContrastSampler {
 
   Future<BackgroundLuminanceProfile?> sampleFile(String path) async {
     try {
+      // 🛡️ Sentinel: Reject symlinks and non-regular files via followLinks: false before reading image bytes
+      final FileSystemEntityType entityType = await FileSystemEntity.type(
+        path,
+        followLinks: false,
+      );
+      if (entityType != FileSystemEntityType.file) return null;
       final File file = File(path);
-      if (!await file.exists()) return null;
       // 🛡️ Sentinel: Enforce 20 MB size limit and raster magic bytes before reading full file into memory
       final int fileSize = await file.length();
       if (fileSize <= 0 || fileSize > maxImageBytes) return null;

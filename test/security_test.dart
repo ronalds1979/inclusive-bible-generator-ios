@@ -774,4 +774,31 @@ void main() {
       expect(caption.length, lessThanOrEqualTo(5000 + 100 + 10));
     },
   );
+
+  test(
+    'ContrastSampler.sampleFile rejects directories and symbolic links without following links',
+    () async {
+      const sampler = ContrastSampler();
+      final Directory tempDir = await Directory.systemTemp.createTemp(
+        'ibg_ios_sampler_test_',
+      );
+      try {
+        expect(await sampler.sampleFile(tempDir.path), isNull);
+        expect(await sampler.sampleFile('${tempDir.path}/missing.png'), isNull);
+
+        final File targetPng = File('${tempDir.path}/target.png')
+          ..writeAsBytesSync([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        final Link symlink = Link('${tempDir.path}/link.png');
+        try {
+          await symlink.create(targetPng.path);
+        } on FileSystemException {
+          // Symlink creation may require elevation on Windows without Developer Mode.
+          return;
+        }
+        expect(await sampler.sampleFile(symlink.path), isNull);
+      } finally {
+        await tempDir.delete(recursive: true);
+      }
+    },
+  );
 }
