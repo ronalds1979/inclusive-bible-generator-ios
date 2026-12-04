@@ -204,6 +204,17 @@ class MyHomePage extends StatefulWidget {
   State<MyHomePage> createState() => _MyHomePageState();
 }
 
+typedef _ContrastAnalysis = ({
+  double fgLuminance,
+  double contrastRatio,
+  bool lowContrast,
+  bool cvdLowContrast,
+  bool isAaa,
+  double cvdMinRatio,
+  VisionSimulationMode worstCvdMode,
+  ({double yOffset, double ratio})? bestPlacement,
+});
+
 class _MyHomePageState extends State<MyHomePage> {
   static const List<MapEntry<Color, String>> _presetColors = [
     MapEntry(Colors.white, "color_white"),
@@ -3857,16 +3868,94 @@ class _MyHomePageState extends State<MyHomePage> {
   }
 
   Object? _cachedContrastKey;
-  ({
-    double fgLuminance,
-    double contrastRatio,
-    bool lowContrast,
-    bool cvdLowContrast,
-    bool isAaa,
-    double cvdMinRatio,
-    VisionSimulationMode worstCvdMode,
-    ({double yOffset, double ratio})? bestPlacement,
-  })? _cachedContrastResult;
+  _ContrastAnalysis? _cachedContrastResult;
+
+  // ⚡ Bolt: Share band/footprint-cached WCAG & CVD contrast analysis between _buildContrastWarningCard
+  // and _buildInclusivityScorecard so Tab 3 keystrokes and yOffset/fontSize drags skip 18 math.pow() calls.
+  _ContrastAnalysis _resolveContrastAnalysis() {
+    final double dimValue = _backgroundDimNotifier.value;
+    final Color currentFontColor = _fontColorNotifier.value;
+    final VerseTextStyleOptions style = _textStyleNotifier.value;
+    final double currentYOffset = _yOffsetNotifier.value;
+    // ⚡ Bolt: Contrast/CVD math only depends on yOffset through the 3 vertical
+    // colour bands (< -55, -55..55, > 55) and the footprint grid rows [r0, r1]
+    // that worstCaseFootprintLuminance() spans (same formula as contrast_sampler.dart).
+    // Keying on those discrete values lets 60Hz yOffset drags reuse the cached
+    // analysis in O(1) while staying bit-for-bit identical to a full recompute.
+    final BackgroundLuminanceProfile? profile = _sampledBgProfile;
+    int yBand = 0;
+    int gridR0 = -1;
+    int gridR1 = -1;
+    if (profile != null) {
+      yBand = currentYOffset < -55.0 ? -1 : (currentYOffset > 55.0 ? 1 : 0);
+      final int rows = profile.gridRows;
+      if (rows > 0) {
+        final double centerNormY =
+            (0.5 + (currentYOffset / 300.0)).clamp(0.08, 0.92);
+        const double halfH = 0.22;
+        gridR0 = ((centerNormY - halfH) * rows).floor().clamp(0, rows - 1);
+        gridR1 = ((centerNormY + halfH) * rows).floor().clamp(
+          gridR0,
+          rows - 1,
+        );
+      }
+    }
+    final Object contrastKey = (
+      dimValue,
+      currentFontColor.toARGB32(),
+      style.backdrop,
+      yBand,
+      gridR0,
+      gridR1,
+      profile,
+      customImagePath,
+      selectedBackground,
+    );
+
+    final _ContrastAnalysis? cached = _cachedContrastResult;
+    if (cached != null && _cachedContrastKey == contrastKey) {
+      return cached;
+    }
+
+    final double fgLum = currentFontColor.computeLuminance();
+    final double effectiveBgLum = _effectiveBackgroundLuminance();
+    final double ratio = VersePreviewCard.computeWcagContrastRatio(
+      fgLum,
+      effectiveBgLum,
+    );
+    final bool low = ratio < 4.5;
+    // ⚡ Bolt: Skip the CVD simulation pass when normal contrast is already < 4.5
+    // (the CVD warning only renders when normal contrast passes).
+    double cvdMinRatio = ratio;
+    VisionSimulationMode worstCvdMode = VisionSimulationMode.protanopia;
+    if (!low) {
+      final cvdCheck = ColorAccessibility.worstCaseCvdContrast(
+        textColor: currentFontColor,
+        backgroundColor: _effectiveBackgroundColor(effectiveBgLum),
+      );
+      cvdMinRatio = cvdCheck.minRatio;
+      worstCvdMode = cvdCheck.worstMode;
+    }
+    final _ContrastAnalysis result = (
+      fgLuminance: fgLum,
+      contrastRatio: ratio,
+      lowContrast: low,
+      cvdLowContrast: !low && cvdMinRatio < 4.5,
+      isAaa: ratio >= 7.0 && cvdMinRatio >= 7.0,
+      cvdMinRatio: cvdMinRatio,
+      worstCvdMode: worstCvdMode,
+      bestPlacement:
+          (profile != null && style.backdrop == VerseTextBackdrop.none)
+          ? profile.bestPlacementFor(
+              fontColor: currentFontColor,
+              dim: dimValue,
+            )
+          : null,
+    );
+    _cachedContrastKey = contrastKey;
+    _cachedContrastResult = result;
+    return result;
+  }
 
   Widget _buildContrastWarningCard(String lang, {required int tabIndex}) {
     return AnimatedBuilder(
@@ -3877,84 +3966,9 @@ class _MyHomePageState extends State<MyHomePage> {
           return const SizedBox.shrink();
         }
         final double dimValue = _backgroundDimNotifier.value;
-        final Color currentFontColor = _fontColorNotifier.value;
         final VerseTextStyleOptions style = _textStyleNotifier.value;
         final double currentYOffset = _yOffsetNotifier.value;
-        // ⚡ Bolt: Contrast/CVD math only depends on yOffset through the 3 vertical
-        // colour bands (< -55, -55..55, > 55) and the footprint grid rows [r0, r1]
-        // that worstCaseFootprintLuminance() spans (same formula as contrast_sampler.dart).
-        // Keying on those discrete values lets 60Hz yOffset drags reuse the cached
-        // analysis in O(1) while staying bit-for-bit identical to a full recompute.
-        final BackgroundLuminanceProfile? profile = _sampledBgProfile;
-        int yBand = 0;
-        int gridR0 = -1;
-        int gridR1 = -1;
-        if (profile != null) {
-          yBand = currentYOffset < -55.0 ? -1 : (currentYOffset > 55.0 ? 1 : 0);
-          final int rows = profile.gridRows;
-          if (rows > 0) {
-            final double centerNormY =
-                (0.5 + (currentYOffset / 300.0)).clamp(0.08, 0.92);
-            const double halfH = 0.22;
-            gridR0 = ((centerNormY - halfH) * rows).floor().clamp(0, rows - 1);
-            gridR1 = ((centerNormY + halfH) * rows).floor().clamp(
-              gridR0,
-              rows - 1,
-            );
-          }
-        }
-        final Object contrastKey = (
-          dimValue,
-          currentFontColor.toARGB32(),
-          style.backdrop,
-          yBand,
-          gridR0,
-          gridR1,
-          profile,
-          customImagePath,
-          selectedBackground,
-        );
-
-        var cached = _cachedContrastResult;
-        if (cached == null || _cachedContrastKey != contrastKey) {
-          final double fgLum = currentFontColor.computeLuminance();
-          final double effectiveBgLum = _effectiveBackgroundLuminance();
-          final double ratio = VersePreviewCard.computeWcagContrastRatio(
-            fgLum,
-            effectiveBgLum,
-          );
-          final bool low = ratio < 4.5;
-          // ⚡ Bolt: Skip the CVD simulation pass when normal contrast is already < 4.5
-          // (the CVD warning only renders when normal contrast passes).
-          double cvdMinRatio = ratio;
-          VisionSimulationMode worstCvdMode = VisionSimulationMode.protanopia;
-          if (!low) {
-            final cvdCheck = ColorAccessibility.worstCaseCvdContrast(
-              textColor: currentFontColor,
-              backgroundColor: _effectiveBackgroundColor(effectiveBgLum),
-            );
-            cvdMinRatio = cvdCheck.minRatio;
-            worstCvdMode = cvdCheck.worstMode;
-          }
-          cached = (
-            fgLuminance: fgLum,
-            contrastRatio: ratio,
-            lowContrast: low,
-            cvdLowContrast: !low && cvdMinRatio < 4.5,
-            isAaa: ratio >= 7.0 && cvdMinRatio >= 7.0,
-            cvdMinRatio: cvdMinRatio,
-            worstCvdMode: worstCvdMode,
-            bestPlacement:
-                (profile != null && style.backdrop == VerseTextBackdrop.none)
-                ? profile.bestPlacementFor(
-                    fontColor: currentFontColor,
-                    dim: dimValue,
-                  )
-                : null,
-          );
-          _cachedContrastKey = contrastKey;
-          _cachedContrastResult = cached;
-        }
+        final _ContrastAnalysis cached = _resolveContrastAnalysis();
 
         final double fgLuminance = cached.fgLuminance;
         final double contrastRatio = cached.contrastRatio;
@@ -6065,20 +6079,11 @@ class _MyHomePageState extends State<MyHomePage> {
         final String verseText = verseController.text.trim();
         final String refText = referenceController.text.trim();
         final bool hasVerse = verseText.isNotEmpty && refText.isNotEmpty;
-        // ⚡ Bolt: Reuse effectiveBgLum for normalRatio and short-circuit CVD check when normalRatio < 4.5
-        final Color currentFontColor = _fontColorNotifier.value;
-        final double effectiveBgLum = _effectiveBackgroundLuminance();
-        final double normalRatio = VersePreviewCard.computeWcagContrastRatio(
-          currentFontColor.computeLuminance(),
-          effectiveBgLum,
-        );
+        // ⚡ Bolt: Reuse cached WCAG & CVD contrast analysis instead of recomputing
+        // footprint luminance and 18 math.pow() CVD checks on every keystroke or drag tick.
+        final _ContrastAnalysis contrastAnalysis = _resolveContrastAnalysis();
         final bool contrastOk =
-            normalRatio >= 4.5 &&
-            ColorAccessibility.worstCaseCvdContrast(
-                  textColor: currentFontColor,
-                  backgroundColor: _effectiveBackgroundColor(effectiveBgLum),
-                ).minRatio >=
-                4.5;
+            !contrastAnalysis.lowContrast && !contrastAnalysis.cvdLowContrast;
         final bool altTextOk =
             hasVerse &&
             (customImagePath == null || _activeImageDescription != null);
