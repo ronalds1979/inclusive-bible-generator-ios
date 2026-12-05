@@ -2506,6 +2506,10 @@ class _MyHomePageState extends State<MyHomePage> {
               bibleLang,
             );
             final int count = selectingVerse ? maxVerses : maxChapters;
+            final String unitLabel = generator.getLocaleString(
+              lang,
+              selectingVerse ? 'quick_jump_verse_tab' : 'quick_jump_chapter_tab',
+            );
             final ThemeData theme = Theme.of(context);
 
             return DraggableScrollableSheet(
@@ -2598,56 +2602,46 @@ class _MyHomePageState extends State<MyHomePage> {
                                 ? (tempChapter == selectedChapter &&
                                       numVal == selectedVerse)
                                 : (numVal == tempChapter);
-                            if (isCurrent) {
-                              return FilledButton(
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
-                                  padding: EdgeInsets.zero,
-                                ),
-                                onPressed: () {
-                                  HapticFeedback.selectionClick();
-                                  if (!selectingVerse) {
-                                    setSheetState(() {
-                                      tempChapter = numVal;
-                                      selectingVerse = true;
-                                    });
-                                  } else {
-                                    setState(() {
-                                      selectedChapter = tempChapter;
-                                      selectedVerse = numVal;
-                                      selectedEndVerse = null;
-                                      _onQuickReferenceChanged();
-                                    });
-                                    Navigator.of(sheetContext).pop();
-                                  }
-                                },
-                                child: Text("$numVal"),
-                              );
+                            void onTapCell() {
+                              HapticFeedback.selectionClick();
+                              if (!selectingVerse) {
+                                setSheetState(() {
+                                  tempChapter = numVal;
+                                  selectingVerse = true;
+                                });
+                              } else {
+                                setState(() {
+                                  selectedChapter = tempChapter;
+                                  selectedVerse = numVal;
+                                  selectedEndVerse = null;
+                                  _onQuickReferenceChanged();
+                                });
+                                Navigator.of(sheetContext).pop();
+                              }
                             }
-                            return OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(48, 48),
-                                padding: EdgeInsets.zero,
-                              ),
-                              onPressed: () {
-                                HapticFeedback.selectionClick();
-                                if (!selectingVerse) {
-                                  setSheetState(() {
-                                    tempChapter = numVal;
-                                    selectingVerse = true;
-                                  });
-                                } else {
-                                  setState(() {
-                                    selectedChapter = tempChapter;
-                                    selectedVerse = numVal;
-                                    selectedEndVerse = null;
-                                    _onQuickReferenceChanged();
-                                  });
-                                  Navigator.of(sheetContext).pop();
-                                }
-                              },
-                              child: Text("$numVal"),
+
+                            final Widget cellLabel = Semantics(
+                              selected: isCurrent,
+                              label: "$unitLabel $numVal",
+                              child: ExcludeSemantics(child: Text("$numVal")),
                             );
+                            return isCurrent
+                                ? FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size(48, 48),
+                                      padding: EdgeInsets.zero,
+                                    ),
+                                    onPressed: onTapCell,
+                                    child: cellLabel,
+                                  )
+                                : OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(48, 48),
+                                      padding: EdgeInsets.zero,
+                                    ),
+                                    onPressed: onTapCell,
+                                    child: cellLabel,
+                                  );
                           },
                         ),
                       ),

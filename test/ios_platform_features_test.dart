@@ -345,5 +345,96 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'Quick Jump grid exposes localized Chapter/Verse labels and selected state to VoiceOver',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (WidgetTester tester) async {
+        tester.platformDispatcher.localeTestValue = const Locale('en', 'US');
+        addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+
+        final SemanticsHandle semantics = tester.ensureSemantics();
+        try {
+          await tester.runAsync(() async {
+            await tester.pumpWidget(const MyApp());
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          });
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byTooltip('Jump to chapter or verse grid'));
+          await tester.pumpAndSettle();
+
+          // Default startup chapter is Psalm 119, so Chapter 1 is initially unselected
+          expect(
+            tester.getSemantics(find.bySemanticsLabel('Chapter 1')),
+            matchesSemantics(
+              label: 'Chapter 1',
+              isButton: true,
+              isEnabled: true,
+              hasEnabledState: true,
+              isFocusable: true,
+              hasTapAction: true,
+              hasSelectedState: true,
+              isSelected: false,
+            ),
+          );
+
+          // Pick Chapter 1 -> Verse 1, then reopen to verify selected state on both grids
+          await tester.tap(find.bySemanticsLabel('Chapter 1'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.bySemanticsLabel('Verse 1'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byTooltip('Jump to chapter or verse grid'));
+          await tester.pumpAndSettle();
+
+          expect(
+            tester.getSemantics(find.bySemanticsLabel('Chapter 1')),
+            matchesSemantics(
+              label: 'Chapter 1',
+              isButton: true,
+              isEnabled: true,
+              hasEnabledState: true,
+              isFocusable: true,
+              hasTapAction: true,
+              hasSelectedState: true,
+              isSelected: true,
+            ),
+          );
+
+          await tester.tap(find.bySemanticsLabel('Chapter 1'));
+          await tester.pumpAndSettle();
+
+          expect(
+            tester.getSemantics(find.bySemanticsLabel('Verse 1')),
+            matchesSemantics(
+              label: 'Verse 1',
+              isButton: true,
+              isEnabled: true,
+              hasEnabledState: true,
+              isFocusable: true,
+              hasTapAction: true,
+              hasSelectedState: true,
+              isSelected: true,
+            ),
+          );
+          expect(
+            tester.getSemantics(find.bySemanticsLabel('Verse 2')),
+            matchesSemantics(
+              label: 'Verse 2',
+              isButton: true,
+              isEnabled: true,
+              hasEnabledState: true,
+              isFocusable: true,
+              hasTapAction: true,
+              hasSelectedState: true,
+              isSelected: false,
+            ),
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
   });
 }
