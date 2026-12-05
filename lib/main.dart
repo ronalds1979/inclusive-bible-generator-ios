@@ -487,9 +487,21 @@ class _MyHomePageState extends State<MyHomePage> {
   double get backgroundDim => _backgroundDimNotifier.value;
   set backgroundDim(double v) => _backgroundDimNotifier.value = v;
 
+  static final Set<int> _presetColorArgbs = {
+    for (final entry in _presetColors) entry.key.toARGB32(),
+  };
+
+  static int? _matchPresetColorArgb(Color color) {
+    final int argb = color.toARGB32();
+    return _presetColorArgbs.contains(argb) ? argb : null;
+  }
+
   final ValueNotifier<Color> _fontColorNotifier = ValueNotifier<Color>(
     Colors.white,
   );
+  // ⚡ Bolt: Track only whether the active color matches a preset ARGB so 60Hz
+  // ColorPicker drags skip rebuilding the 7 preset ChoiceChips on every tick.
+  late final ValueNotifier<int?> _selectedPresetColorArgbNotifier;
   Color get fontColor => _fontColorNotifier.value;
   set fontColor(Color c) => _fontColorNotifier.value = c;
   final ValueNotifier<double> _fontSizeNotifier = ValueNotifier<double>(22.0);
@@ -604,7 +616,18 @@ class _MyHomePageState extends State<MyHomePage> {
       _contrastListenable,
       _fontSizeNotifier,
     ]);
+    _selectedPresetColorArgbNotifier = ValueNotifier<int?>(
+      _matchPresetColorArgb(_fontColorNotifier.value),
+    );
+    _fontColorNotifier.addListener(_syncSelectedPresetColorArgb);
     _initApp();
+  }
+
+  void _syncSelectedPresetColorArgb() {
+    final int? next = _matchPresetColorArgb(_fontColorNotifier.value);
+    if (_selectedPresetColorArgbNotifier.value != next) {
+      _selectedPresetColorArgbNotifier.value = next;
+    }
   }
 
   @override
@@ -612,6 +635,8 @@ class _MyHomePageState extends State<MyHomePage> {
     _copyFeedbackTimer?.cancel();
     _workspaceScrollController.dispose();
     _backgroundDimNotifier.dispose();
+    _fontColorNotifier.removeListener(_syncSelectedPresetColorArgb);
+    _selectedPresetColorArgbNotifier.dispose();
     _fontColorNotifier.dispose();
     _fontSizeNotifier.dispose();
     _yOffsetNotifier.dispose();
@@ -5095,96 +5120,97 @@ class _MyHomePageState extends State<MyHomePage> {
           ),
         ),
         const SizedBox(height: 8),
-        ValueListenableBuilder<Color>(
-          valueListenable: _fontColorNotifier,
-          builder: (context, currentColor, _) {
-            final String activeColorName = ColorAccessibility.describeColorName(
-              currentColor,
-              lang,
-            );
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
+        // ⚡ Bolt: Isolate preset chips (rebuilding only on preset match changes) and
+        // static Suggest-Safe-Color button from 60Hz ColorPicker drag ticks.
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ValueListenableBuilder<int?>(
+              valueListenable: _selectedPresetColorArgbNotifier,
+              builder: (context, selectedPresetArgb, _) {
+                final Color outlineColor = Theme.of(context).colorScheme.outline;
+                return Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 8,
                   runSpacing: 8,
                   children: [
                     for (final entry in _presetColors)
-                      Builder(
-                        builder: (context) {
-                          final Color preset = entry.key;
-                          final bool isSelected =
-                              currentColor.toARGB32() == preset.toARGB32();
-                          final String colorName = generator.getLocaleString(
-                            lang,
-                            entry.value,
-                          );
-                          return ChoiceChip(
-                            materialTapTargetSize: MaterialTapTargetSize.padded,
-                            avatar: ExcludeSemantics(
-                              child: Container(
-                                width: 18,
-                                height: 18,
-                                decoration: BoxDecoration(
-                                  color: preset,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.outline,
-                                    width: 1.2,
-                                  ),
-                                ),
+                      ChoiceChip(
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        avatar: ExcludeSemantics(
+                          child: Container(
+                            width: 18,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: entry.key,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: outlineColor,
+                                width: 1.2,
                               ),
                             ),
-                            label: Text(colorName),
-                            selected: isSelected,
-                            onSelected: (_) {
-                              HapticFeedback.selectionClick();
-                              _fontColorNotifier.value = preset;
-                            },
-                          );
+                          ),
+                        ),
+                        label: Text(
+                          generator.getLocaleString(lang, entry.value),
+                        ),
+                        selected: selectedPresetArgb == entry.key.toARGB32(),
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          _fontColorNotifier.value = entry.key;
                         },
                       ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilledButton.tonalIcon(
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                      ),
-                      onPressed: () => _applySuggestedSafeColor(lang),
-                      icon: const ExcludeSemantics(
-                        child: Icon(Icons.auto_fix_high, size: 18),
-                      ),
-                      label: Text(
-                        generator.getLocaleString(
-                          lang,
-                          "suggest_safe_color_btn",
-                        ),
-                      ),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  onPressed: () => _applySuggestedSafeColor(lang),
+                  icon: const ExcludeSemantics(
+                    child: Icon(Icons.auto_fix_high, size: 18),
+                  ),
+                  label: Text(
+                    generator.getLocaleString(
+                      lang,
+                      "suggest_safe_color_btn",
                     ),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                        backgroundColor: currentColor,
-                        foregroundColor:
-                            VersePreviewCard.computeWcagContrastRatio(
-                                  currentColor.computeLuminance(),
+                  ),
+                ),
+                ValueListenableBuilder<Color>(
+                  valueListenable: _fontColorNotifier,
+                  builder: (context, currentColor, _) {
+                    final String activeColorName =
+                        ColorAccessibility.describeColorName(
+                          currentColor,
+                          lang,
+                        );
+                    // ⚡ Bolt: Compute foreground luminance once instead of twice per frame
+                    final double fgLuminance = currentColor.computeLuminance();
+                    final Color buttonForeground =
+                        VersePreviewCard.computeWcagContrastRatio(
+                                  fgLuminance,
                                   0.0,
                                 ) >=
                                 VersePreviewCard.computeWcagContrastRatio(
-                                  currentColor.computeLuminance(),
+                                  fgLuminance,
                                   1.0,
                                 )
                             ? Colors.black
-                            : Colors.white,
+                            : Colors.white;
+                    return ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        backgroundColor: currentColor,
+                        foregroundColor: buttonForeground,
                         side: BorderSide(
                           color: Theme.of(context).colorScheme.outline,
                           width: 1.5,
@@ -5295,12 +5321,12 @@ class _MyHomePageState extends State<MyHomePage> {
                       label: Text(
                         "${generator.getLocaleString(lang, "select_color_btn")} ($activeColorName)",
                       ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
               ],
-            );
-          },
+            ),
+          ],
         ),
         _buildContrastWarningCard(lang, tabIndex: 2),
         const SizedBox(height: 12),
