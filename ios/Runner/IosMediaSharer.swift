@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
 final class IosMediaSharer: NSObject {
   static let channelName = "com.ronalds1979.inclusivebible/media_sharer"
   private static let maxImageBytes: UInt64 = 20 * 1024 * 1024
+  private static let maxVideoBytes: UInt64 = 100 * 1024 * 1024
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
@@ -106,6 +107,35 @@ final class IosMediaSharer: NSObject {
     return items
   }
 
+  /// Validates that `path` is a non-symlink regular file within byte bounds whose
+  /// magic bytes match an allowed shareable media MIME type (`image/png`, `image/jpeg`, `video/mp4`).
+  static func isValidShareableMediaFile(atPath path: String, mimeType: String) -> Bool {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedMime = mimeType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let maxBytes: UInt64
+    switch normalizedMime {
+    case "image/png", "image/jpeg", "image/jpg": maxBytes = maxImageBytes
+    case "video/mp4": maxBytes = maxVideoBytes
+    default: return false
+    }
+    // 🛡️ Sentinel: Use attributesOfItem (lstat) to reject symlinks/directories and enforce byte + magic-header bounds before sharing
+    guard !trimmed.isEmpty,
+          let attrs = try? FileManager.default.attributesOfItem(atPath: trimmed),
+          (attrs[.type] as? FileAttributeType) == .typeRegular,
+          let fileSize = attrs[.size] as? UInt64, fileSize > 0, fileSize <= maxBytes,
+          let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: trimmed)),
+          let headerData = try? handle.read(upToCount: 12)
+    else { return false }
+    try? handle.close()
+    let b = [UInt8](headerData)
+    switch normalizedMime {
+    case "image/png": return b.count >= 4 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47
+    case "image/jpeg", "image/jpg": return b.count >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF
+    case "video/mp4": return b.count >= 8 && b[4] == 0x66 && b[5] == 0x74 && b[6] == 0x79 && b[7] == 0x70
+    default: return false
+    }
+  }
+
   /// Embeds Alt-Text and caption into PNG, TIFF, and XMP `dc:description` metadata atomically.
   static func embedPngAccessibilityMetadata(
     imagePath: String,
@@ -118,7 +148,7 @@ final class IosMediaSharer: NSObject {
 
     let fm = FileManager.default
     guard let attrs = try? fm.attributesOfItem(atPath: imagePath),
-          (attrs[.type] as? FileAttributeType) != .typeSymbolicLink,
+          (attrs[.type] as? FileAttributeType) == .typeRegular,
           let fileSize = attrs[.size] as? UInt64,
           fileSize > 8,
           fileSize <= maxImageBytes
@@ -251,12 +281,15 @@ final class IosMediaSharer: NSObject {
         )
       }
 
-      DispatchQueue.main.async {
-        guard FileManager.default.fileExists(atPath: filePath) else {
+      // 🛡️ Sentinel: Reject symlinks, directories, oversized files, and non-media payloads before granting Share Extension read access
+      guard Self.isValidShareableMediaFile(atPath: filePath, mimeType: mimeType) else {
+        DispatchQueue.main.async {
           result(false)
-          return
         }
+        return
+      }
 
+      DispatchQueue.main.async {
         if !effectiveClipboard.isEmpty {
           UIPasteboard.general.string = effectiveClipboard
         }

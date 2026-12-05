@@ -235,4 +235,27 @@ final class RunnerTests: XCTestCase {
     XCTAssertEqual(totalCueDuration, 8.0, accuracy: 0.01)
     XCTAssertEqual(cues.first?.start ?? -1.0, 0.0, accuracy: 0.001)
   }
+
+  func testMediaSharerValidatesRegularMediaFilesAndRejectsSymlinksAndNonMedia() throws {
+    let fm = FileManager.default
+    let tempDir = fm.temporaryDirectory.appendingPathComponent("sentinel_share_\(UUID().uuidString)")
+    try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tempDir) }
+
+    let pngURL = tempDir.appendingPathComponent("valid.png")
+    try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: pngURL)
+    let mp4URL = tempDir.appendingPathComponent("valid.mp4")
+    try Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D]).write(to: mp4URL)
+    let textURL = tempDir.appendingPathComponent("secret.json")
+    try Data("{\"secret\":true}".utf8).write(to: textURL)
+    let linkURL = tempDir.appendingPathComponent("link.png")
+    try fm.createSymbolicLink(at: linkURL, withDestinationURL: pngURL)
+
+    XCTAssertTrue(IosMediaSharer.isValidShareableMediaFile(atPath: pngURL.path, mimeType: "image/png"))
+    XCTAssertTrue(IosMediaSharer.isValidShareableMediaFile(atPath: mp4URL.path, mimeType: "video/mp4"))
+    XCTAssertFalse(IosMediaSharer.isValidShareableMediaFile(atPath: linkURL.path, mimeType: "image/png"))
+    XCTAssertFalse(IosMediaSharer.isValidShareableMediaFile(atPath: tempDir.path, mimeType: "image/png"))
+    XCTAssertFalse(IosMediaSharer.isValidShareableMediaFile(atPath: textURL.path, mimeType: "image/png"))
+    XCTAssertFalse(IosMediaSharer.isValidShareableMediaFile(atPath: pngURL.path, mimeType: "application/octet-stream"))
+  }
 }

@@ -14,3 +14,8 @@
 **Vulnerability:** `Generator.generateTexts()` (`lib/generator.dart`) interpolated raw `verse`, `reference`, and `customDescription` directly into `altText` and `caption` without stripping C0/C1 control characters or Unicode Bidi overrides/isolates or capping lengths.
 **Learning:** On iOS, `IosMediaSharer.swift` embeds `altText` and `caption` into PNG/TIFF/XMP XML metadata and copies them to `UIPasteboard`, so unsanitized C0 control characters (illegal in XML 1.0) and Bidi overrides cross metadata and clipboard boundaries.
 **Prevention:** Enforce `Generator.sanitizeText()` with `maxVerseChars`, `maxReferenceChars`, and `maxCustomDescriptionChars` inside `Generator.generateTexts()`.
+
+## 2026-12-05 - Unvalidated File Sharing via fileExists() in IosMediaSharer.shareMediaWithText
+**Vulnerability:** `IosMediaSharer.shareMediaWithText()` (`IosMediaSharer.swift`) only checked `FileManager.default.fileExists(atPath:)` before passing `URL(fileURLWithPath:)` to `UIActivityViewController`, without verifying regular-file type, size limits, or media magic bytes (especially when `skipMetadataEmbed: true`).
+**Learning:** `FileManager.fileExists(atPath:)` follows symlinks and returns `true` for directories; on iOS, passing an unvalidated file URL to `UIActivityViewController` grants third-party Share Extensions sandbox read tokens. Note also that naive ancestor symlink walks up to `/` fail on iOS because `/var` is a system symlink to `/private/var`.
+**Prevention:** Validate share attachments via `IosMediaSharer.isValidShareableMediaFile(atPath:mimeType:)` using `attributesOfItem(atPath:)` (`lstat` + `.typeRegular`), MIME-specific byte limits, and PNG/JPEG/MP4 magic-header checks before presenting `UIActivityViewController`.
