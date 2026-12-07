@@ -6746,18 +6746,13 @@ class _MyHomePageState extends State<MyHomePage> {
       return AnimatedBuilder(
         animation: _scorecardListenable,
         builder: (context, _) {
-          final Color currentFontColor = _fontColorNotifier.value;
-          final double effectiveBgLum = _effectiveBackgroundLuminance();
-          final double ratio = VersePreviewCard.computeWcagContrastRatio(
-            currentFontColor.computeLuminance(),
-            effectiveBgLum,
-          );
-          final double cvdMin = ColorAccessibility.worstCaseCvdContrast(
-            textColor: currentFontColor,
-            backgroundColor: _effectiveBackgroundColor(effectiveBgLum),
-          ).minRatio;
-          final bool contrastOk = ratio >= 4.5 && cvdMin >= 4.5;
-          final bool isAaa = ratio >= 7.0 && cvdMin >= 7.0;
+          // ⚡ Bolt: Reuse band/footprint-cached WCAG & CVD contrast analysis instead of
+          // recomputing footprint luminance and 18 math.pow() CVD checks on every keystroke or 60Hz drag tick.
+          final _ContrastAnalysis contrastAnalysis = _resolveContrastAnalysis();
+          final double ratio = contrastAnalysis.contrastRatio;
+          final bool contrastOk =
+              !contrastAnalysis.lowContrast && !contrastAnalysis.cvdLowContrast;
+          final bool isAaa = contrastAnalysis.isAaa;
           final String tier = isAaa ? "AAA" : (contrastOk ? "AA" : "Low");
           final String verseText = verseController.text.trim();
           final String refText = referenceController.text.trim();
@@ -6847,10 +6842,8 @@ class _MyHomePageState extends State<MyHomePage> {
               builder: (context, _) {
                 final String ref = referenceController.text.trim();
                 final String verse = verseController.text.trim();
-                final double ratio = VersePreviewCard.computeWcagContrastRatio(
-                  _fontColorNotifier.value.computeLuminance(),
-                  _effectiveBackgroundLuminance(),
-                );
+                // ⚡ Bolt: Reuse cached contrast ratio instead of recomputing luminance per keystroke/drag tick.
+                final double ratio = _resolveContrastAnalysis().contrastRatio;
                 final String tier = ratio >= 7.0
                     ? "AAA"
                     : (ratio >= 4.5 ? "AA" : "Low");
