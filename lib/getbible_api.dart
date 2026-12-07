@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -254,7 +255,17 @@ class GetBibleAPI {
         .timeout(timeout);
     final int? contentLength = streamed.contentLength;
     if (contentLength != null && contentLength > maxResponseBytes) {
-      await streamed.stream.drain<void>().catchError((_) {});
+      // 🛡️ Sentinel: Cancel oversized streams with a short timeout instead of draining
+      // so advertised multi-GB payloads abort immediately without hanging or wasting bandwidth.
+      final StreamSubscription<List<int>> subscription = streamed.stream.listen(
+        (_) {},
+        onError: (_) {},
+        cancelOnError: true,
+      );
+      await subscription
+          .cancel()
+          .catchError((_) {})
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
       throw const HttpException('Response exceeded maximum allowed size.');
     }
     final BytesBuilder builder = BytesBuilder(copy: false);

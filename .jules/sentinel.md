@@ -19,3 +19,8 @@
 **Vulnerability:** `IosMediaSharer.shareMediaWithText()` (`IosMediaSharer.swift`) only checked `FileManager.default.fileExists(atPath:)` before passing `URL(fileURLWithPath:)` to `UIActivityViewController`, without verifying regular-file type, size limits, or media magic bytes (especially when `skipMetadataEmbed: true`).
 **Learning:** `FileManager.fileExists(atPath:)` follows symlinks and returns `true` for directories; on iOS, passing an unvalidated file URL to `UIActivityViewController` grants third-party Share Extensions sandbox read tokens. Note also that naive ancestor symlink walks up to `/` fail on iOS because `/var` is a system symlink to `/private/var`.
 **Prevention:** Validate share attachments via `IosMediaSharer.isValidShareableMediaFile(atPath:mimeType:)` using `attributesOfItem(atPath:)` (`lstat` + `.typeRegular`), MIME-specific byte limits, and PNG/JPEG/MP4 magic-header checks before presenting `UIActivityViewController`.
+
+## 2026-12-07 - Unbounded Timeout-Less stream.drain() on Oversized Content-Length
+**Vulnerability:** `GetBibleAPI._getBoundedResponse()` (`lib/getbible_api.dart`) called `await streamed.stream.drain<void>()` when `contentLength > maxResponseBytes`, without a timeout or byte cap.
+**Learning:** `Stream.drain()` reads and discards the entire HTTP body until EOF with no deadline, allowing an upstream/MITM advertising an oversized `Content-Length` that trickles or stalls to hang the request indefinitely despite `.timeout()` around `send()` and `collectChunks()`.
+**Prevention:** Cancel the `StreamSubscription` immediately with a bounded `.timeout()` instead of draining oversized HTTP responses.

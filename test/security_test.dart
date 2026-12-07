@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -798,6 +799,49 @@ void main() {
         expect(await sampler.sampleFile(symlink.path), isNull);
       } finally {
         await tempDir.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'GetBibleAPI aborts oversized Content-Length streams without draining indefinitely',
+    () async {
+      int cancelledCount = 0;
+      final List<StreamController<List<int>>> controllers =
+          <StreamController<List<int>>>[];
+      final MockClient streamingClient = MockClient.streaming((
+        request,
+        bodyStream,
+      ) async {
+        final StreamController<List<int>> controller =
+            StreamController<List<int>>(
+              onCancel: () {
+                cancelledCount += 1;
+              },
+            );
+        controllers.add(controller);
+        return http.StreamedResponse(
+          controller.stream,
+          200,
+          contentLength: GetBibleAPI.maxResponseBytes + 1,
+        );
+      });
+
+      try {
+        final String? result = await GetBibleAPI.getPassage(
+          'web',
+          'John 3:16',
+          lang: 'en',
+          httpClient: streamingClient,
+        ).timeout(const Duration(seconds: 2));
+
+        expect(result, isNull);
+        expect(controllers, isNotEmpty);
+        expect(cancelledCount, equals(controllers.length));
+      } finally {
+        for (final StreamController<List<int>> c in controllers) {
+          await c.close();
+        }
       }
     },
   );
