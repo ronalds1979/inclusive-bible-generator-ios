@@ -2518,6 +2518,12 @@ class _MyHomePageState extends State<MyHomePage> {
               maxChildSize: 0.90,
               expand: false,
               builder: (context, scrollController) {
+                void resetGridScroll() {
+                  if (scrollController.hasClients) {
+                    scrollController.jumpTo(0);
+                  }
+                }
+
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                   child: Column(
@@ -2564,8 +2570,10 @@ class _MyHomePageState extends State<MyHomePage> {
                             ),
                             selected: !selectingVerse,
                             onSelected: (_) {
+                              if (!selectingVerse) return;
                               HapticFeedback.selectionClick();
                               setSheetState(() => selectingVerse = false);
+                              resetGridScroll();
                             },
                           ),
                           ChoiceChip(
@@ -2578,8 +2586,10 @@ class _MyHomePageState extends State<MyHomePage> {
                             ),
                             selected: selectingVerse,
                             onSelected: (_) {
+                              if (selectingVerse) return;
                               HapticFeedback.selectionClick();
                               setSheetState(() => selectingVerse = true);
+                              resetGridScroll();
                             },
                           ),
                         ],
@@ -2609,6 +2619,7 @@ class _MyHomePageState extends State<MyHomePage> {
                                   tempChapter = numVal;
                                   selectingVerse = true;
                                 });
+                                resetGridScroll();
                               } else {
                                 setState(() {
                                   selectedChapter = tempChapter;

@@ -436,5 +436,42 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'Quick Jump resets grid scroll position to top when switching from Chapter to Verse',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (WidgetTester tester) async {
+        tester.platformDispatcher.localeTestValue = const Locale('en', 'US');
+        addTearDown(() {
+          tester.platformDispatcher.clearLocaleTestValue();
+          tester.binding.setSurfaceSize(null);
+        });
+        await tester.binding.setSurfaceSize(const Size(393, 852));
+
+        await tester.runAsync(() async {
+          await tester.pumpWidget(const MyApp());
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Jump to chapter or verse grid'));
+        await tester.pumpAndSettle();
+
+        // Scroll down the 150-chapter Psalms grid to Chapter 119
+        final Finder gridFinder = find.byType(GridView);
+        await tester.dragUntilVisible(
+          find.bySemanticsLabel('Chapter 119'),
+          gridFinder,
+          const Offset(0, -300),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap Chapter 119 -> switches to Verse grid (176 verses) and resets scroll to top
+        await tester.tap(find.bySemanticsLabel('Chapter 119'));
+        await tester.pumpAndSettle();
+
+        expect(find.bySemanticsLabel('Verse 1'), findsOneWidget);
+      },
+    );
   });
 }
