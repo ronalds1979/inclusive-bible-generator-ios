@@ -1379,6 +1379,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
 
   Future<void> _showSearchSheet() async {
     final TextEditingController searchCtrl = TextEditingController();
+    final FocusNode searchFocusNode = FocusNode();
     List<BibleSearchResult> results = const <BibleSearchResult>[];
     bool isSearching = false;
     bool hasSearched = false;
@@ -1408,6 +1409,16 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                     lang: widget.bibleLang,
                   )
                 : null;
+
+            void clearSearch() {
+              searchCtrl.clear();
+              setSheetState(() {
+                results = const <BibleSearchResult>[];
+                hasSearched = false;
+                isSearching = false;
+              });
+              searchFocusNode.requestFocus();
+            }
 
             Future<void> runSearch(String rawQuery) async {
               final String q = rawQuery.trim();
@@ -1458,32 +1469,26 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                     children: [
                       TextField(
                         controller: searchCtrl,
+                        focusNode: searchFocusNode,
                         autofocus: true,
                         maxLength: 100,
                         textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
                           counterText: '',
-                          prefixIcon: const Icon(Icons.search),
+                          prefixIcon: const ExcludeSemantics(child: Icon(Icons.search)),
                           hintText: _t('bible_search_hint'),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                          helperText: query.isNotEmpty && query.length < 2 && directJump == null
+                              ? _t('verse_search_min_chars_hint')
+                              : null,
+                          helperMaxLines: 2,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          suffixIconConstraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                           suffixIcon: query.isNotEmpty
                               ? IconButton(
-                                  constraints: const BoxConstraints(
-                                    minWidth: 48,
-                                    minHeight: 48,
-                                  ),
+                                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                                   icon: const Icon(Icons.clear),
                                   tooltip: _t('clear_search_tooltip'),
-                                  onPressed: () {
-                                    searchCtrl.clear();
-                                    setSheetState(() {
-                                      results = const <BibleSearchResult>[];
-                                      hasSearched = false;
-                                      isSearching = false;
-                                    });
-                                  },
+                                  onPressed: clearSearch,
                                 )
                               : null,
                         ),
@@ -1543,8 +1548,11 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                         ),
                       ],
                       if (isSearching)
-                        const Expanded(
-                          child: Center(child: CircularProgressIndicator()),
+                        Expanded(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Center(child: CircularProgressIndicator(semanticsLabel: _t('searching_verses_semantics'))),
+                          ),
                         )
                       else if (hasSearched &&
                           results.isEmpty &&
@@ -1553,17 +1561,35 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                           child: Center(
                             child: Semantics(
                               liveRegion: true,
-                              child: Text(
-                                _t('verse_search_empty'),
-                                textAlign: TextAlign.center,
-                                style: textTheme.bodyMedium?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ExcludeSemantics(child: Icon(Icons.search_off_rounded, size: 36, color: colors.onSurfaceVariant)),
+                                  const SizedBox(height: 8),
+                                  Text(_t('verse_search_empty'), textAlign: TextAlign.center, style: textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
+                                  const SizedBox(height: 12),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                                    onPressed: clearSearch,
+                                    icon: const ExcludeSemantics(child: Icon(Icons.clear, size: 18)),
+                                    label: Text(_t('clear_btn')),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                         )
-                      else if (results.isNotEmpty)
+                      else if (results.isNotEmpty) ...[
+                        Semantics(
+                          liveRegion: true,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              _t('verse_search_results_count').replaceAll('{count}', '${results.length}'),
+                              style: textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
                         Expanded(
                           child: ListView.separated(
                             controller: scrollCtrl,
@@ -1602,6 +1628,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                             },
                           ),
                         ),
+                      ],
                     ],
                   ),
                 );
@@ -1611,6 +1638,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
         );
       },
     );
+    searchFocusNode.dispose();
     searchCtrl.dispose();
   }
 
