@@ -115,9 +115,13 @@ class BibleReaderTabState extends State<BibleReaderTab> {
   static const Color sepiaOnSurface = Color(0xFF2B2118);
   static const Color sepiaOnSurfaceVariant = Color(0xFF5D4C3A);
 
+  static final RegExp _parenVersionRegExp = RegExp(r'\(([A-Za-z0-9\-]+)\)');
+  static final RegExp _trailingZeroRegExp = RegExp(r'0$');
+
   int _bookNr = 43; // John
   int _chapter = 3;
   Map<int, String> _verses = const <int, String>{};
+  List<int> _sortedVerseNums = const <int>[];
   bool _isLoadingChapter = true;
   bool _hasLoadError = false;
   bool _isChapterSavedOffline = false;
@@ -137,6 +141,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
 
   final ScrollController _scrollController = ScrollController();
   final Map<int, GlobalKey> _verseKeys = <int, GlobalKey>{};
+  final Map<int, String> _verseHighlightKeys = <int, String>{};
 
   @override
   void initState() {
@@ -195,7 +200,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
   String get _shortVersionLabel {
     final String name = widget.selectedVersionName ?? '';
     if (name.isEmpty) return (_currentBibleId ?? 'WEB').toUpperCase();
-    final RegExpMatch? paren = RegExp(r'\(([A-Za-z0-9\-]+)\)').firstMatch(name);
+    final RegExpMatch? paren = _parenVersionRegExp.firstMatch(name);
     if (paren != null) return paren.group(1)!;
     final String firstToken = name.split(' ').first;
     return firstToken.length <= 8
@@ -239,9 +244,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     if (normalized == _typography.ttsGender) return;
     _updateTypography(_typography.copyWith(ttsGender: normalized));
     widget.onTtsGenderChanged?.call(normalized);
-    if (_isPlayingAudio && _playingVerse != null && _verses.isNotEmpty) {
-      final List<int> sorted = _verses.keys.toList()..sort();
-      final int curIdx = sorted.indexOf(_playingVerse!);
+    if (_isPlayingAudio && _playingVerse != null && _sortedVerseNums.isNotEmpty) {
+      final int curIdx = _sortedVerseNums.indexOf(_playingVerse!);
       unawaited(_startPlaybackFromIndex(curIdx >= 0 ? curIdx : 0));
     }
   }
@@ -254,6 +258,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
   Future<void> _loadChapter({int? focusVerse}) async {
     final int seq = ++_loadSeq;
     final String bibleId = _currentBibleId ?? 'web';
+    final int bookNr = _bookNr;
+    final int chapter = _chapter;
     setState(() {
       _isLoadingChapter = true;
       _hasLoadError = false;
@@ -261,55 +267,75 @@ class BibleReaderTabState extends State<BibleReaderTab> {
       _focusedVerse = focusVerse;
     });
 
-    final bool savedOffline = await widget.offlineCache.hasChapter(
+    // ⚡ Bolt: Probe offline cache concurrently with the chapter fetch so
+    // path_provider + stat latency never delays the network request.
+    final Future<bool> savedOfflineFuture = widget.offlineCache.hasChapter(
       bibleId: bibleId,
-      bookNr: _bookNr,
-      chapter: _chapter,
+      bookNr: bookNr,
+      chapter: chapter,
     );
 
-    Map<int, String>? verses = widget.chapterFetcherOverride != null
-        ? await widget.chapterFetcherOverride!(
+    final Future<Map<int, String>?> versesFuture =
+        widget.chapterFetcherOverride != null
+        ? widget.chapterFetcherOverride!(
             bibleId: bibleId,
-            bookNr: _bookNr,
-            chapter: _chapter,
+            bookNr: bookNr,
+            chapter: chapter,
             lang: widget.bibleLang,
           )
-        : await GetBibleAPI.getChapterVerses(
+        : GetBibleAPI.getChapterVerses(
             bibleId: bibleId,
-            bookNr: _bookNr,
-            chapter: _chapter,
+            bookNr: bookNr,
+            chapter: chapter,
             lang: widget.bibleLang,
           );
+
+    Map<int, String>? verses = await versesFuture;
+    final bool savedOffline = await savedOfflineFuture;
 
     // Offline fallback: if network failed, load from disk-persisted offline cache.
     if ((verses == null || verses.isEmpty) && savedOffline) {
       verses = await widget.offlineCache.loadChapter(
         bibleId: bibleId,
-        bookNr: _bookNr,
-        chapter: _chapter,
+        bookNr: bookNr,
+        chapter: chapter,
       );
     }
 
     if (!mounted || seq != _loadSeq) return;
 
     if (verses == null || verses.isEmpty) {
+      _verseKeys.clear();
+      _verseHighlightKeys.clear();
       setState(() {
         _isLoadingChapter = false;
         _hasLoadError = true;
         _isChapterSavedOffline = savedOffline;
         _verses = const <int, String>{};
+        _sortedVerseNums = const <int>[];
       });
       return;
     }
 
     _verseKeys.clear();
-    final List<int> sortedKeys = verses.keys.toList()..sort();
+    _verseHighlightKeys.clear();
+    // ⚡ Bolt: Sort verse keys and precompute highlight keys once per chapter load
+    // instead of sorting/formatting on every verse tap, TTS tick, and scroll build.
+    final List<int> sortedKeys = List<int>.unmodifiable(
+      verses.keys.toList()..sort(),
+    );
     for (final int v in sortedKeys) {
       _verseKeys[v] = GlobalKey();
+      _verseHighlightKeys[v] = BibleHighlightService.makeKey(
+        bookNr: bookNr,
+        chapter: chapter,
+        verse: v,
+      );
     }
 
     setState(() {
       _verses = verses!;
+      _sortedVerseNums = sortedKeys;
       _isLoadingChapter = false;
       _hasLoadError = false;
       _isChapterSavedOffline = savedOffline;
@@ -469,13 +495,12 @@ class BibleReaderTabState extends State<BibleReaderTab> {
   }
 
   void _moveFocusedVerse(int delta) {
-    if (_verses.isEmpty) return;
-    final List<int> sorted = _verses.keys.toList()..sort();
+    if (_sortedVerseNums.isEmpty) return;
     final int currentIdx =
-        _focusedVerse != null ? sorted.indexOf(_focusedVerse!) : -1;
+        _focusedVerse != null ? _sortedVerseNums.indexOf(_focusedVerse!) : -1;
     final int nextIdx =
-        (currentIdx < 0 ? 0 : currentIdx + delta).clamp(0, sorted.length - 1);
-    final int nextVerse = sorted[nextIdx];
+        (currentIdx < 0 ? 0 : currentIdx + delta).clamp(0, _sortedVerseNums.length - 1);
+    final int nextVerse = _sortedVerseNums[nextIdx];
     setState(() => _focusedVerse = nextVerse);
     _scrollToVerse(nextVerse);
   }
@@ -714,8 +739,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     int startIndex, {
     bool announceChapterHeader = false,
   }) async {
-    if (_verses.isEmpty) return;
-    final List<int> sortedVerseNums = _verses.keys.toList()..sort();
+    if (_sortedVerseNums.isEmpty) return;
+    final List<int> sortedVerseNums = _sortedVerseNums;
     final int clampedIdx = startIndex.clamp(0, sortedVerseNums.length - 1);
     final int session = ++_audioSessionId;
     final String ttsLang = _ttsLangForBibleLang();
@@ -812,13 +837,12 @@ class BibleReaderTabState extends State<BibleReaderTab> {
       await _resumeChapterAudio();
       return;
     }
-    if (_verses.isEmpty) return;
+    if (_sortedVerseNums.isEmpty) return;
 
-    final List<int> sortedVerseNums = _verses.keys.toList()..sort();
     int startIndex = 0;
     if (_selectedVerses.isNotEmpty) {
       final int firstSelected = (_selectedVerses.toList()..sort()).first;
-      final int found = sortedVerseNums.indexOf(firstSelected);
+      final int found = _sortedVerseNums.indexOf(firstSelected);
       if (found >= 0) startIndex = found;
     }
     await _startPlaybackFromIndex(
@@ -838,24 +862,24 @@ class BibleReaderTabState extends State<BibleReaderTab> {
   }
 
   Future<void> _resumeChapterAudio() async {
-    if (!_isAudioPaused || _playingVerse == null || _verses.isEmpty) return;
-    final List<int> sorted = _verses.keys.toList()..sort();
-    final int idx = sorted.indexOf(_playingVerse!);
+    if (!_isAudioPaused || _playingVerse == null || _sortedVerseNums.isEmpty) {
+      return;
+    }
+    final int idx = _sortedVerseNums.indexOf(_playingVerse!);
     await _startPlaybackFromIndex(idx >= 0 ? idx : 0);
   }
 
   Future<void> _skipAudioVerse(int delta) async {
-    if (_verses.isEmpty || _playingVerse == null) return;
-    final List<int> sorted = _verses.keys.toList()..sort();
-    final int currentIdx = sorted.indexOf(_playingVerse!);
+    if (_sortedVerseNums.isEmpty || _playingVerse == null) return;
+    final int currentIdx = _sortedVerseNums.indexOf(_playingVerse!);
     final int nextIdx =
-        (currentIdx < 0 ? 0 : currentIdx + delta).clamp(0, sorted.length - 1);
+        (currentIdx < 0 ? 0 : currentIdx + delta).clamp(0, _sortedVerseNums.length - 1);
     if (_isAudioPaused) {
       setState(() {
-        _playingVerse = sorted[nextIdx];
-        _focusedVerse = sorted[nextIdx];
+        _playingVerse = _sortedVerseNums[nextIdx];
+        _focusedVerse = _sortedVerseNums[nextIdx];
       });
-      _scrollToVerse(sorted[nextIdx]);
+      _scrollToVerse(_sortedVerseNums[nextIdx]);
     } else {
       await _startPlaybackFromIndex(nextIdx);
     }
@@ -867,9 +891,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     );
     final double nextSpeed = _speedOptions[(idx + 1) % _speedOptions.length];
     setState(() => _readerSpeedMultiplier = nextSpeed);
-    if (_isPlayingAudio && _playingVerse != null && _verses.isNotEmpty) {
-      final List<int> sorted = _verses.keys.toList()..sort();
-      final int curIdx = sorted.indexOf(_playingVerse!);
+    if (_isPlayingAudio && _playingVerse != null && _sortedVerseNums.isNotEmpty) {
+      final int curIdx = _sortedVerseNums.indexOf(_playingVerse!);
       await _startPlaybackFromIndex(curIdx >= 0 ? curIdx : 0);
     }
   }
@@ -2176,7 +2199,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     final bool screenReaderActive = MediaQuery.accessibleNavigationOf(context);
     final String speedText = '${_readerSpeedMultiplier.toStringAsFixed(
       _readerSpeedMultiplier % 1 == 0 ? 0 : 2,
-    ).replaceAll(RegExp(r'0$'), '')}x';
+    ).replaceAll(_trailingZeroRegExp, '')}x';
 
     return Container(
       key: const Key('bible_audio_control_bar'),
@@ -2541,7 +2564,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
       );
     }
 
-    final List<int> sortedVerseNums = _verses.keys.toList()..sort();
+    final List<int> sortedVerseNums = _sortedVerseNums;
     final ({int bookNr, int chapter})? prevTarget = _previousChapterTarget;
     final ({int bookNr, int chapter})? nextTarget = _nextChapterTarget;
     final TextStyle readerBaseStyle = _typography.effectiveFontFamily.baseStyle(
@@ -2673,11 +2696,13 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                 rulerFocusVerse == null ||
                 rulerFocusVerse == vNum ||
                 isSelected;
-            final String hKey = BibleHighlightService.makeKey(
-              bookNr: _bookNr,
-              chapter: _chapter,
-              verse: vNum,
-            );
+            final String hKey =
+                _verseHighlightKeys[vNum] ??
+                BibleHighlightService.makeKey(
+                  bookNr: _bookNr,
+                  chapter: _chapter,
+                  verse: vNum,
+                );
             final BibleHighlightColor? highlight = _highlights[hKey];
 
             Color? tileBg;
