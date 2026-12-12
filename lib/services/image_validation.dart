@@ -1,8 +1,78 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 const int maxImageDimension = 16384;
 const int maxImagePixels = 64000000;
+
+final RegExp _androidUserRootRegExp = RegExp(r'^/data/user/\d+$');
+final RegExp _androidEmulatedRootRegExp = RegExp(r'^/storage/emulated/\d+$');
+
+/// Returns true if [path] is a known OS-managed root directory or system
+/// symlink mountpoint (e.g. macOS/iOS `/var -> /private/var`, `/tmp -> /private/tmp`,
+/// or Android `/data/user/0 -> /data/data`).
+///
+/// Only used for ancestor directories during lineage checks—never for the
+/// target leaf file itself.
+bool isSystemManagedAncestorPath(String path) {
+  final String posix = path.replaceAll('\\', '/');
+  if (posix == '/data/data' ||
+      posix == '/data/user' ||
+      posix == '/data' ||
+      posix == '/sdcard' ||
+      posix == '/mnt/sdcard' ||
+      posix == '/storage/self/primary' ||
+      posix == '/storage/emulated' ||
+      posix == '/storage' ||
+      posix == '/mnt' ||
+      _androidUserRootRegExp.hasMatch(posix) ||
+      _androidEmulatedRootRegExp.hasMatch(posix)) {
+    return true;
+  }
+  if ((Platform.isMacOS || Platform.isIOS) &&
+      (posix == '/var' || posix == '/tmp' || posix == '/etc')) {
+    return true;
+  }
+  return false;
+}
+
+/// Returns true if [path] or any non-system ancestor directory is a symbolic
+/// link, or if [path] uses unsafe UNC/device syntax.
+Future<bool> hasSymbolicLinkInLineage(String path) async {
+  final String trimmed = path.trim();
+  if (trimmed.isEmpty || trimmed.contains('\x00')) return true;
+  // 🛡️ Sentinel: Reject UNC/device prefixes before filesystem syscalls
+  final String normalized = trimmed.replaceAll('/', '\\');
+  if (normalized.startsWith(r'\\') || normalized.startsWith(r'\??\')) {
+    return true;
+  }
+  try {
+    FileSystemEntity current = File(trimmed).absolute;
+    final Set<String> visited = <String>{};
+    bool isAncestor = false;
+    while (visited.add(current.path)) {
+      if (isAncestor && isSystemManagedAncestorPath(current.path)) {
+        break;
+      }
+      final FileSystemEntityType type = await FileSystemEntity.type(
+        current.path,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.link) {
+        return true;
+      }
+      final Directory parent = current.parent;
+      if (parent.path == current.path) {
+        break;
+      }
+      current = parent;
+      isAncestor = true;
+    }
+    return false;
+  } catch (_) {
+    return true;
+  }
+}
 
 /// Returns true when raster image dimensions are positive and bounded against pixel-bomb OOMs.
 bool isSafeImageDimensions(int width, int height) {

@@ -232,6 +232,7 @@ void main() {
         await tester.runAsync(() async {
           await tester.pumpWidget(
             const MyApp(
+              initialTabIndex: 1,
               voiceVerseService: _FakeVoiceVerseService(
                 available: true,
                 spokenResult: 'Psalm chapter 23 verse 1',
@@ -273,6 +274,10 @@ void main() {
 
         await tester.tap(find.text('Style'));
         await tester.pumpAndSettle();
+        final typographyTile = find.text('Typography');
+        await tester.ensureVisible(typographyTile);
+        await tester.tap(typographyTile);
+        await tester.pumpAndSettle();
         final dyslexiaChip = find.text('Dyslexia-Friendly');
         await tester.ensureVisible(dyslexiaChip);
         await tester.tap(dyslexiaChip);
@@ -307,7 +312,7 @@ void main() {
         addTearDown(tester.platformDispatcher.clearLocaleTestValue);
 
         await tester.runAsync(() async {
-          await tester.pumpWidget(const MyApp());
+          await tester.pumpWidget(const MyApp(initialTabIndex: 1));
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         await tester.pumpAndSettle();
@@ -317,12 +322,15 @@ void main() {
         expect(find.byTooltip('YouVersion Key'), findsNothing);
 
         // About & Credits dialog credits YouVersion Platform
-        final aboutBtn = find.byTooltip('About & Credits');
+        await tester.tap(find.byTooltip('Advanced Features'));
+        await tester.pumpAndSettle();
+        final aboutBtn = find.byKey(const Key('about_credits_menu_item'));
+        await tester.ensureVisible(aboutBtn);
         expect(aboutBtn, findsOneWidget);
         await tester.tap(aboutBtn);
         await tester.pumpAndSettle();
 
-        expect(find.text('About Inclusive Bible Generator'), findsOneWidget);
+        expect(find.text('About Inclusive Bible'), findsOneWidget);
         expect(find.text('Powered by YouVersion Platform'), findsOneWidget);
         expect(find.text('Visit YouVersion Platform'), findsOneWidget);
       },
@@ -337,6 +345,7 @@ void main() {
         await tester.runAsync(() async {
           await tester.pumpWidget(
             const MyApp(
+              initialTabIndex: 1,
               voiceVerseService: _FakeVoiceVerseService(
                 available: true,
                 spokenResult: 'John chapter 3 verse 16',
@@ -378,7 +387,7 @@ void main() {
         });
 
         await tester.runAsync(() async {
-          await tester.pumpWidget(const MyApp());
+          await tester.pumpWidget(const MyApp(initialTabIndex: 1));
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         await tester.pumpAndSettle();

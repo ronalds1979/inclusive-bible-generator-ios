@@ -14,6 +14,7 @@ import 'package:app/main.dart';
 import 'package:app/services/contrast_sampler.dart';
 import 'package:app/services/gemini_handoff_service.dart';
 import 'package:app/services/image_validation.dart';
+import 'package:app/services/media_export_service.dart';
 import 'package:app/services/temp_file_cleanup.dart';
 import 'package:app/services/voice_verse_service.dart';
 import 'package:app/widgets/verse_preview_card.dart';
@@ -434,6 +435,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.pumpWidget(
           MyApp(
+            initialTabIndex: 1,
             verseSearchOverride: (query, versionId, lang) async => const [
               BibleSearchResult(
                 bookName: 'John',
@@ -842,6 +844,63 @@ void main() {
         for (final StreamController<List<int>> c in controllers) {
           await c.close();
         }
+      }
+    },
+  );
+
+  test(
+    'hasSymbolicLinkInLineage blocks UNC/device paths and symlinked ancestor directories across services',
+    () async {
+      expect(
+        await hasSymbolicLinkInLineage(r'\\attacker.example\share\bg.png'),
+        isTrue,
+      );
+      expect(
+        await hasSymbolicLinkInLineage('//attacker.example/share/bg.png'),
+        isTrue,
+      );
+      expect(await hasSymbolicLinkInLineage(r'\??\C:\bg.png'), isTrue);
+      expect(await hasSymbolicLinkInLineage(''), isTrue);
+
+      final Directory tempDir = await Directory.systemTemp.createTemp(
+        'ibg_lineage_test_',
+      );
+      try {
+        final Directory realDir = Directory('${tempDir.path}/real')
+          ..createSync();
+        final File realPng = File('${realDir.path}/card.png')
+          ..writeAsBytesSync([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        expect(await hasSymbolicLinkInLineage(realPng.path), isFalse);
+
+        final Link dirLink = Link('${tempDir.path}/linked_dir');
+        try {
+          await dirLink.create(realDir.path);
+        } on FileSystemException {
+          // Symlink creation may require elevation on Windows without Developer Mode.
+          return;
+        }
+        final String throughLinkPath = '${dirLink.path}/card.png';
+        expect(await hasSymbolicLinkInLineage(throughLinkPath), isTrue);
+        expect(
+          await GeminiHandoffService.resolveSafeShareImagePath(throughLinkPath),
+          isNull,
+        );
+        expect(
+          await const ContrastSampler().sampleFile(throughLinkPath),
+          isNull,
+        );
+        final MediaExportService exportService = MediaExportService(
+          isAndroidOverride: false,
+        );
+        expect(
+          await exportService.buildShareFiles(
+            imagePath: throughLinkPath,
+            tempDir: tempDir,
+          ),
+          isEmpty,
+        );
+      } finally {
+        await tempDir.delete(recursive: true);
       }
     },
   );

@@ -1084,6 +1084,63 @@ class TtsService {
     return null;
   }
 
+  /// Speaks a single utterance and awaits completion when supported by the
+  /// platform TTS engine. Used for continuous verse-by-verse chapter narration.
+  Future<bool> speakUtterance({
+    required String text,
+    required String lang,
+    required String gender,
+    double? speechRate,
+    bool configureVoice = true,
+  }) async {
+    final String cleaned = text.trim();
+    if (cleaned.isEmpty) return false;
+    try {
+      final double resolvedRate =
+          (speechRate ?? documentarySpeechRate).clamp(0.25, 0.75);
+      if (_isIos && !_hasInjectedFlutterTts) {
+        final TtsVoiceSelection selection = await _configureNarratorVoice(
+          lang,
+          gender,
+          speechRate: resolvedRate,
+        );
+        _ensureIosMethodHandlerInstalled();
+        try {
+          final bool? ok = await _iosExporterChannel.invokeMethod<bool>(
+            'speakNarratorPreview',
+            {
+              'text': cleaned,
+              'referenceText': '',
+              'verseText': cleaned,
+              'locale': selection.targetLocale,
+              'gender': gender,
+              'rate': resolvedRate,
+              'pitch': selection.pitch,
+              if (selection.voice?['identifier'] != null)
+                'voiceIdentifier': selection.voice!['identifier'],
+              if (selection.voice?['name'] != null)
+                'voiceName': selection.voice!['name'],
+            },
+          );
+          return ok ?? true;
+        } on MissingPluginException {
+          // Fall through to flutter_tts when native channel is absent.
+        }
+      }
+      if (configureVoice) {
+        await _configureNarratorVoice(lang, gender, speechRate: speechRate);
+      }
+      await _flutterTts.awaitSpeakCompletion(true);
+      final dynamic result = await _flutterTts.speak(cleaned);
+      return result == 1 || result == true;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint("Error speaking TTS utterance: $e");
+      }
+      return false;
+    }
+  }
+
   Future<void> stop() async {
     final Completer<void>? active = _activeSpeakCompleter;
     _activeSpeakCompleter = null;

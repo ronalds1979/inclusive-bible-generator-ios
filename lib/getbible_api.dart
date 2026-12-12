@@ -807,6 +807,92 @@ class GetBibleAPI {
     );
   }
 
+  /// Parses a user-entered reference (e.g. `John 3:16`, `Salmos 23`) into
+  /// canonical navigation coordinates for the Bible reader search.
+  static ({int bookNr, int chapter, int? verse})? parseReferenceForNavigation(
+    String reference, {
+    String lang = "en",
+  }) {
+    final Map<String, String?> parsed = _parseReference(reference, lang: lang);
+    final int? bookNr = int.tryParse(parsed["book_nr"] ?? "");
+    final int? chapter = int.tryParse(parsed["chapter"] ?? "");
+    if (bookNr == null || bookNr < 1 || bookNr > 66 || chapter == null) {
+      return null;
+    }
+    final int maxChapters = bookChapterVerseCounts[bookNr]?.length ?? 150;
+    if (chapter < 1 || chapter > maxChapters) return null;
+    final int? startVerse = int.tryParse(parsed["start_verse"] ?? "");
+    return (bookNr: bookNr, chapter: chapter, verse: startVerse);
+  }
+
+  /// Fetches all numbered verses for an entire Bible chapter (1-indexed).
+  /// Reuses the shared chapter LRU cache populated by Bolls.life and GetBible v2.
+  static Future<Map<int, String>?> getChapterVerses({
+    required String bibleId,
+    required int bookNr,
+    required int chapter,
+    String lang = "en",
+    http.Client? httpClient,
+  }) async {
+    final String safeBibleId = bibleId.trim();
+    if (!_bibleIdRegExp.hasMatch(safeBibleId) ||
+        bookNr < 1 ||
+        bookNr > 66 ||
+        chapter < 1 ||
+        chapter > 150) {
+      return null;
+    }
+
+    final http.Client client = httpClient ?? _sharedHttpClient;
+    final String normalizedId = safeBibleId.toLowerCase();
+    final String chapterStr = chapter.toString();
+
+    // 1. Try verified translations via Bolls.life
+    String? bollsCode = _bollsVersionMap[normalizedId];
+    if (bollsCode == null && normalizedId.startsWith("yv:")) {
+      final String lowerLang = lang.trim().toLowerCase();
+      bollsCode = lowerLang.startsWith("pt")
+          ? "NAA"
+          : (lowerLang.startsWith("es") ? "RV1960" : "WEB");
+    }
+    if (bollsCode != null) {
+      await _fetchFromBolls(
+        translationCode: bollsCode,
+        bookNr: bookNr,
+        chapter: chapterStr,
+        startVerse: null,
+        endVerse: null,
+        client: client,
+      );
+      final _CachedChapter? cached = _getCachedChapter(
+        "bolls:$bollsCode:$bookNr:$chapterStr",
+      );
+      if (cached != null && cached.byVerse.isNotEmpty) {
+        return Map<int, String>.unmodifiable(cached.byVerse);
+      }
+    }
+
+    // 2. Fallback to GetBible v2
+    if (!normalizedId.startsWith("yv:")) {
+      await _fetchFromGetBible(
+        bibleId: safeBibleId,
+        bookNr: bookNr.toString(),
+        chapter: chapterStr,
+        startVerse: null,
+        endVerse: null,
+        client: client,
+      );
+      final _CachedChapter? cached = _getCachedChapter(
+        "getbible:$safeBibleId:$bookNr:$chapterStr",
+      );
+      if (cached != null && cached.byVerse.isNotEmpty) {
+        return Map<int, String>.unmodifiable(cached.byVerse);
+      }
+    }
+
+    return null;
+  }
+
   static String _boundPassageLength(String text) {
     return text.length > maxPassageChars
         ? text.substring(0, maxPassageChars)

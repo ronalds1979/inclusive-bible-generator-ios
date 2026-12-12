@@ -414,6 +414,8 @@ enum VerseVideoMuxer {
               return
             }
             let progress = Double(frameIndex) / Double(max(1, totalFrames - 1))
+            let timeSec = Double(frameIndex) / Double(videoFps)
+            let activeCaption: String? = captionForTime(cues: captionCues, timeSec: timeSec)
             let frameBuffer: CVPixelBuffer
             do {
               frameBuffer = try makePixelBuffer(
@@ -421,7 +423,8 @@ enum VerseVideoMuxer {
                 pool: adaptor.pixelBufferPool,
                 width: targetWidth,
                 height: targetHeight,
-                progress: progress
+                progress: progress,
+                captionCue: activeCaption
               )
             } catch {
               videoWriteError = error
@@ -532,12 +535,29 @@ enum VerseVideoMuxer {
     return (orientedCg, targetWidth, targetHeight)
   }
 
+  private static func captionForTime(
+    cues: [(start: Double, duration: Double, text: String)],
+    timeSec: Double
+  ) -> String? {
+    guard !cues.isEmpty else { return nil }
+    var chosen = cues[0].text
+    for cue in cues {
+      if cue.start <= timeSec {
+        chosen = cue.text
+      } else {
+        break
+      }
+    }
+    return chosen
+  }
+
   private static func makePixelBuffer(
     from cgImage: CGImage,
     pool: CVPixelBufferPool? = nil,
     width: Int,
     height: Int,
-    progress: Double = 0.0
+    progress: Double = 0.0,
+    captionCue: String? = nil
   ) throws -> CVPixelBuffer {
     var pixelBufferOut: CVPixelBuffer?
     let status: CVReturn
@@ -596,6 +616,91 @@ enum VerseVideoMuxer {
       context.setFillColor(UIColor(white: 1.0, alpha: 0.92).cgColor)
       context.fill(CGRect(x: 0, y: 0, width: fillWidth, height: barHeight))
     }
+
+    // Burn in high-contrast synced caption pill above the progress bar so
+    // Deaf/HoH users and muted-feed viewers see captions on every social app.
+    if let cue = captionCue?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !cue.isEmpty
+    {
+      drawCaptionOverlay(
+        in: context,
+        width: CGFloat(width),
+        height: CGFloat(height),
+        barHeight: CGFloat(barHeight),
+        captionCue: cue
+      )
+    }
     return pixelBuffer
+  }
+
+  private static func drawCaptionOverlay(
+    in context: CGContext,
+    width: CGFloat,
+    height: CGFloat,
+    barHeight: CGFloat,
+    captionCue: String
+  ) {
+    let textSize = min(max(min(width, height) * 0.036, 18.0), 34.0)
+    let horizontalMargin = width * 0.05
+    let innerPadX = textSize * 0.85
+    let innerPadY = textSize * 0.55
+    let maxTextWidth = max(40.0, width - 2.0 * horizontalMargin - 2.0 * innerPadX)
+
+    let font = UIFont.systemFont(ofSize: textSize, weight: .bold)
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .center
+    paragraph.lineBreakMode = .byTruncatingTail
+    paragraph.lineSpacing = textSize * 0.15
+
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font: font,
+      .foregroundColor: UIColor.white,
+      .paragraphStyle: paragraph,
+    ]
+
+    let maxTextHeight = font.lineHeight * 2.35
+    let attributed = NSAttributedString(string: captionCue, attributes: attrs)
+    let measured = attributed.boundingRect(
+      with: CGSize(width: maxTextWidth, height: maxTextHeight),
+      options: [.usesLineFragmentOrigin, .usesFontLeading],
+      context: nil
+    )
+    let textHeight = min(ceil(measured.height), ceil(maxTextHeight))
+    let boxHeight = textHeight + innerPadY * 2.0
+    let bottomMargin = max(barHeight + 12.0, height * 0.04)
+
+    // Flip into UIKit top-left coordinates for rounded rect & NSAttributedString drawing.
+    context.saveGState()
+    context.translateBy(x: 0, y: height)
+    context.scaleBy(x: 1.0, y: -1.0)
+    UIGraphicsPushContext(context)
+
+    let boxRect = CGRect(
+      x: horizontalMargin,
+      y: height - bottomMargin - boxHeight,
+      width: width - 2.0 * horizontalMargin,
+      height: boxHeight
+    )
+    let pillPath = UIBezierPath(
+      roundedRect: boxRect,
+      cornerRadius: textSize * 0.45
+    )
+    UIColor(red: 16.0 / 255.0, green: 16.0 / 255.0, blue: 20.0 / 255.0, alpha: 0.84).setFill()
+    pillPath.fill()
+
+    let textRect = CGRect(
+      x: boxRect.minX + innerPadX,
+      y: boxRect.minY + innerPadY,
+      width: maxTextWidth,
+      height: textHeight
+    )
+    attributed.draw(
+      with: textRect,
+      options: [.usesLineFragmentOrigin, .usesFontLeading],
+      context: nil
+    )
+
+    UIGraphicsPopContext()
+    context.restoreGState()
   }
 }

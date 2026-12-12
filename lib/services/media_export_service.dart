@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'image_validation.dart';
 import 'temp_file_cleanup.dart';
 
 typedef VideoMuxCallback = Future<String?> Function({
@@ -51,7 +52,8 @@ class MediaExportService {
     required int maxBytesInclusive,
   }) async {
     try {
-      // 🛡️ Sentinel: Reject symlinks and non-files via followLinks: false and enforce upper byte caps
+      // 🛡️ Sentinel: Reject symlinks in lineage and non-files via followLinks: false and enforce upper byte caps
+      if (await hasSymbolicLinkInLineage(path)) return false;
       final FileSystemEntityType type = await FileSystemEntity.type(
         path,
         followLinks: false,

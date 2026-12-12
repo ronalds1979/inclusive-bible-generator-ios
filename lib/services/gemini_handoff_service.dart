@@ -6,7 +6,11 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'image_validation.dart';
 
-enum GeminiHandoffTask { devotionalCaption, customBackground }
+enum GeminiHandoffTask {
+  devotionalCaption,
+  customBackground,
+  plainLanguageSummary,
+}
 
 /// Zero-cost handoff to the user's own Gemini iOS app (or web app), consuming
 /// their personal free Gemini quota with no API key or developer billing.
@@ -56,6 +60,32 @@ class GeminiHandoffService {
     final String safeRatio = _safeAspectRatioRegExp.hasMatch(aspectRatio.trim())
         ? aspectRatio.trim()
         : '4:5';
+
+    if (task == GeminiHandoffTask.plainLanguageSummary) {
+      switch (normalized) {
+        case 'pt-BR':
+          return 'Explique este trecho bíblico em linguagem bem simples, clara e direta '
+              '(fácil de ler, frases curtas, sem termos difíceis):\n'
+              '"$cleanVerse" — $cleanRef\n\n'
+              'Inclua:\n'
+              '1. A ideia principal em 2 ou 3 frases simples.\n'
+              '2. Uma aplicação prática curta para o dia a dia.';
+        case 'es':
+          return 'Explica este pasaje bíblico en un lenguaje muy sencillo, claro y directo '
+              '(fácil de leer, frases cortas, sin términos difíciles):\n'
+              '"$cleanVerse" — $cleanRef\n\n'
+              'Incluye:\n'
+              '1. La idea principal en 2 o 3 frases sencillas.\n'
+              '2. Una aplicación práctica breve para la vida diaria.';
+        default:
+          return 'Explain this Bible passage in plain, easy-to-read language '
+              '(short sentences, everyday words, no complex jargon):\n'
+              '"$cleanVerse" — $cleanRef\n\n'
+              'Please include:\n'
+              '1. The main idea in 2–3 short sentences.\n'
+              '2. One brief, practical takeaway for daily life.';
+      }
+    }
 
     if (task == GeminiHandoffTask.customBackground) {
       switch (normalized) {
@@ -116,7 +146,8 @@ class GeminiHandoffService {
     final String trimmed = imagePath.trim();
     if (trimmed.isEmpty) return null;
     try {
-      // 🛡️ Sentinel: Reject symlinks, non-files, oversized files, and non-raster payloads before external share
+      // 🛡️ Sentinel: Reject symlinks in lineage, non-files, oversized files, and non-raster payloads before external share
+      if (await hasSymbolicLinkInLineage(trimmed)) return null;
       final FileSystemEntityType entityType = await FileSystemEntity.type(
         trimmed,
         followLinks: false,

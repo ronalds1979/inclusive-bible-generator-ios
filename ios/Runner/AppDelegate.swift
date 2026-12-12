@@ -112,7 +112,8 @@ import UIKit
         let accessibilityDescription = args["accessibilityDescription"] as? String
         let title = args["title"] as? String
         let languageCode = args["languageCode"] as? String
-        let spokenCaption = args["spokenCaption"] as? String
+        let spokenCaption =
+          (args["spokenCaption"] as? String) ?? (args["captionText"] as? String)
         VerseVideoMuxer.muxImageAndAudio(
           imagePath: imagePath,
           audioPath: audioPath,

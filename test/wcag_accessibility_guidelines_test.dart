@@ -53,7 +53,7 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(412, 915));
 
         await tester.runAsync(() async {
-          await tester.pumpWidget(const MyApp());
+          await tester.pumpWidget(const MyApp(initialTabIndex: 1));
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         await tester.pumpAndSettle();
@@ -79,7 +79,7 @@ void main() {
         final SemanticsHandle handle = tester.ensureSemantics();
         try {
           await tester.runAsync(() async {
-            await tester.pumpWidget(const MyApp());
+            await tester.pumpWidget(const MyApp(initialTabIndex: 1));
             await Future<void>.delayed(const Duration(milliseconds: 200));
           });
           await tester.pumpAndSettle();
@@ -105,14 +105,25 @@ void main() {
         addTearDown(() => tester.binding.setSurfaceSize(null));
 
         await tester.runAsync(() async {
-          await tester.pumpWidget(const MyApp());
+          await tester.pumpWidget(const MyApp(initialTabIndex: 1));
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
-        // Navigate across Style tab where alignment wraps into ChoiceChips at 200%
+        // Navigate across Style tab and expand Typography -> Font Style where alignment wraps into ChoiceChips at 200%
         await tester.tap(find.text('Style'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final Finder typographyTile = find.text('Typography');
+        await tester.ensureVisible(typographyTile);
+        await tester.tap(typographyTile);
+        await tester.pumpAndSettle();
+        final Finder fontStyleTile = find.byKey(
+          const Key('style_category_font_style'),
+        );
+        await tester.ensureVisible(fontStyleTile);
+        await tester.tap(fontStyleTile);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.byType(SegmentedButton<TextAlign>), findsNothing);
@@ -128,12 +139,18 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(412, 915));
 
         await tester.runAsync(() async {
-          await tester.pumpWidget(const MyApp());
+          await tester.pumpWidget(const MyApp(initialTabIndex: 1));
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byTooltip('About & Credits'));
+        await tester.tap(find.byTooltip('Advanced Features'));
+        await tester.pumpAndSettle();
+        final Finder aboutItem = find.byKey(
+          const Key('about_credits_menu_item'),
+        );
+        await tester.ensureVisible(aboutItem);
+        await tester.tap(aboutItem);
         await tester.pumpAndSettle();
 
         expect(find.text('Accessibility Statement'), findsOneWidget);
@@ -152,7 +169,7 @@ void main() {
         addTearDown(fakeTts.stop);
 
         await tester.runAsync(() async {
-          await tester.pumpWidget(MyApp(ttsService: fakeTts));
+          await tester.pumpWidget(MyApp(initialTabIndex: 1, ttsService: fakeTts));
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         await tester.pumpAndSettle();
@@ -167,8 +184,9 @@ void main() {
         await tester.tap(find.text('Audio & Text'));
         await tester.pumpAndSettle();
 
-        // Select 1.25x speech rate
-        await tester.tap(find.widgetWithText(ChoiceChip, '1.25x'));
+        // Select 1.5x speech rate (1.25x removed)
+        expect(find.widgetWithText(ChoiceChip, '1.25x'), findsNothing);
+        await tester.tap(find.widgetWithText(ChoiceChip, '1.5x'));
         await tester.pumpAndSettle();
 
         // Start audio preview
@@ -179,7 +197,7 @@ void main() {
 
         expect(
           fakeTts.lastSpeechRate,
-          closeTo(TtsService.documentarySpeechRate * 1.25, 0.001),
+          closeTo(TtsService.documentarySpeechRate * 1.5, 0.001),
         );
 
         // Switch to Step 1 (Verse tab) — persistent Stop Audio banner must remain visible
@@ -294,7 +312,7 @@ void main() {
           final SemanticsHandle handle = tester.ensureSemantics();
           try {
             await tester.runAsync(() async {
-              await tester.pumpWidget(const MyApp());
+              await tester.pumpWidget(const MyApp(initialTabIndex: 1));
               await Future<void>.delayed(const Duration(milliseconds: 200));
             });
             await tester.pumpAndSettle();
@@ -335,21 +353,21 @@ void main() {
         final SemanticsHandle handle = tester.ensureSemantics();
         try {
           await tester.runAsync(() async {
-            await tester.pumpWidget(const MyApp());
+            await tester.pumpWidget(const MyApp(initialTabIndex: 1));
             await Future<void>.delayed(const Duration(milliseconds: 200));
           });
           await tester.pumpAndSettle();
 
-          // About dialog
-          await tester.tap(find.byTooltip('About & Credits'));
+          // Advanced Features dialog -> About dialog
+          await tester.tap(find.byTooltip('Advanced Features'));
           await tester.pumpAndSettle();
           await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
           await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-          await tester.tap(find.text('Close'));
-          await tester.pumpAndSettle();
-
-          // Advanced Features dialog
-          await tester.tap(find.byTooltip('Advanced Features'));
+          final Finder aboutItem = find.byKey(
+            const Key('about_credits_menu_item'),
+          );
+          await tester.ensureVisible(aboutItem);
+          await tester.tap(aboutItem);
           await tester.pumpAndSettle();
           await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
           await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
@@ -415,7 +433,7 @@ void main() {
         addTearDown(() => tester.binding.setSurfaceSize(null));
 
         await tester.runAsync(() async {
-          await tester.pumpWidget(const MyApp());
+          await tester.pumpWidget(const MyApp(initialTabIndex: 1));
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         await tester.pumpAndSettle();

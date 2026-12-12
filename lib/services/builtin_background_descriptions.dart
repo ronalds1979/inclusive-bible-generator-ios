@@ -1,4 +1,4 @@
-/// Curated, screen-reader-optimized scene descriptions for all 29 built-in
+/// Curated, screen-reader-optimized scene descriptions for all 34 built-in
 /// background images across English (`en`), Brazilian Portuguese (`pt-BR`), and
 /// Spanish (`es`).
 class BuiltInBackgroundDescriptions {
@@ -93,6 +93,22 @@ class BuiltInBackgroundDescriptions {
       'es':
           'Fondo minimalista en gris pizarra oscuro mate diseñado para alto contraste de lectura.',
     },
+    'mountains.jpg': {
+      'en':
+          'Majestic mountain peaks rising beneath a calm, sunlit sky.',
+      'pt-BR':
+          'Montanhas majestosas sob um céu sereno iluminado pelo sol.',
+      'es':
+          'Majestuosas cumbres montañosas bajo un cielo sereno iluminado por el sol.',
+    },
+    'night and sea.jpg': {
+      'en':
+          'Peaceful night sky over calm dark ocean waters with gentle starlight reflections.',
+      'pt-BR':
+          'Céu noturno tranquilo sobre águas calmas do mar refletindo a luz suave das estrelas.',
+      'es':
+          'Cielo nocturno sereno sobre aguas tranquilas del mar reflejando la luz suave de las estrellas.',
+    },
     'nature_scene_1.jpg': {
       'en':
           'Tranquil natural landscape with soft sunlight across hills and sky.',
@@ -141,6 +157,14 @@ class BuiltInBackgroundDescriptions {
       'es':
           'Sendero tranquilo y sinuoso que avanza por un paisaje sereno.',
     },
+    'path1.jpg': {
+      'en':
+          'Serene sunlit path winding gently through natural scenery.',
+      'pt-BR':
+          'Trilha serena iluminada pelo sol seguindo suavemente pela natureza.',
+      'es':
+          'Sendero sereno iluminado por el sol avanzando suavemente por la naturaleza.',
+    },
     'people_world.jpg': {
       'en':
           'Diverse community gathered together in warm, hopeful unity.',
@@ -164,6 +188,22 @@ class BuiltInBackgroundDescriptions {
           'Silhueta contemplativa em oração diante de um céu suave de entardecer.',
       'es':
           'Silueta contemplativa en oración frente a un suave cielo al atardecer.',
+    },
+    'River.jpg': {
+      'en':
+          'Tranquil flowing river bordered by peaceful trees and soft natural light.',
+      'pt-BR':
+          'Rio tranquilo correndo entre árvores serenas sob luz natural suave.',
+      'es':
+          'Río tranquilo que fluye entre árboles serenos bajo una suave luz natural.',
+    },
+    'Sea and boat.jpg': {
+      'en':
+          'Small wooden boat resting gently on calm sea waters under a peaceful horizon.',
+      'pt-BR':
+          'Pequeno barco repousando sobre águas calmas do mar diante de um horizonte sereno.',
+      'es':
+          'Pequeña barca descansando sobre aguas tranquilas del mar frente a un horizonte sereno.',
     },
     'serene_light_1.jpg': {
       'en':

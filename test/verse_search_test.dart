@@ -75,6 +75,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.pumpWidget(
           MyApp(
+            initialTabIndex: 1,
             verseSearchOverride: (query, versionId, lang) async {
               searchedQuery = query;
               return const [
@@ -128,7 +129,10 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.pumpWidget(
-          MyApp(verseSearchOverride: (_, _, _) async => const []),
+          MyApp(
+            initialTabIndex: 1,
+            verseSearchOverride: (_, _, _) async => const [],
+          ),
         );
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });

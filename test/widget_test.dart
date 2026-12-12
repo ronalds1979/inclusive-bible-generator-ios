@@ -153,7 +153,10 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.pumpWidget(
-          const MyApp(contrastSampler: _MidToneContrastSampler()),
+          const MyApp(
+            initialTabIndex: 1,
+            contrastSampler: _MidToneContrastSampler(),
+          ),
         );
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
@@ -177,14 +180,14 @@ void main() {
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
 
       await tester.runAsync(() async {
-        await tester.pumpWidget(const MyApp());
+        await tester.pumpWidget(const MyApp(initialTabIndex: 1));
         // Allow async asset bundle and initialization to complete
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pumpAndSettle();
 
       // Verify Portuguese default UI loaded along with NavigationBar
-      expect(find.text("Inclusive Bible Generator"), findsOneWidget);
+      expect(find.bySemanticsLabel("Inclusive Bible"), findsOneWidget);
       expect(find.byType(NavigationBar), findsOneWidget);
 
       // Switch language to English (US/UK) using AppBar language selector
@@ -243,7 +246,10 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(412, 915));
       await tester.runAsync(() async {
         await tester.pumpWidget(
-          const MyApp(contrastSampler: _MidToneContrastSampler()),
+          const MyApp(
+            initialTabIndex: 1,
+            contrastSampler: _MidToneContrastSampler(),
+          ),
         );
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
@@ -300,7 +306,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearLocaleTestValue);
 
     await tester.runAsync(() async {
-      await tester.pumpWidget(const MyApp());
+      await tester.pumpWidget(const MyApp(initialTabIndex: 1));
       await Future<void>.delayed(const Duration(milliseconds: 200));
     });
     await tester.pumpAndSettle();
@@ -498,7 +504,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(412, 915));
 
     await tester.runAsync(() async {
-      await tester.pumpWidget(const MyApp());
+      await tester.pumpWidget(const MyApp(initialTabIndex: 1));
       await Future<void>.delayed(const Duration(milliseconds: 200));
     });
     await tester.pumpAndSettle();
@@ -613,7 +619,10 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.pumpWidget(
-          const MyApp(contrastSampler: _MidToneContrastSampler()),
+          const MyApp(
+            initialTabIndex: 1,
+            contrastSampler: _MidToneContrastSampler(),
+          ),
         );
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });

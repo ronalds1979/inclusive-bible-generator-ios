@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'book_mapping.dart';
 import 'generator.dart';
 import 'getbible_api.dart';
+import 'services/bible_highlight_service.dart';
 import 'services/builtin_background_descriptions.dart';
 import 'services/color_accessibility.dart';
 import 'services/contrast_sampler.dart';
@@ -21,9 +22,11 @@ import 'services/gemini_handoff_service.dart';
 import 'services/gemini_nano_service.dart';
 import 'services/image_validation.dart';
 import 'services/media_export_service.dart';
+import 'services/offline_bible_cache.dart';
 import 'services/temp_file_cleanup.dart';
 import 'services/tts_service.dart';
 import 'services/voice_verse_service.dart';
+import 'widgets/bible_reader_tab.dart';
 import 'widgets/verse_preview_card.dart';
 import 'widgets/vision_simulation.dart';
 
@@ -63,6 +66,10 @@ class MyApp extends StatefulWidget {
     String versionId,
     String lang,
   )? verseSearchOverride;
+  final ChapterVersesFetcher? chapterFetcherOverride;
+  final BibleHighlightService? highlightService;
+  final OfflineBibleCache? offlineBibleCache;
+  final int initialTabIndex;
 
   const MyApp({
     super.key,
@@ -74,6 +81,10 @@ class MyApp extends StatefulWidget {
     this.voiceVerseService,
     this.contrastSampler,
     this.verseSearchOverride,
+    this.chapterFetcherOverride,
+    this.highlightService,
+    this.offlineBibleCache,
+    this.initialTabIndex = 0,
   });
 
   @override
@@ -122,7 +133,7 @@ class _MyAppState extends State<MyApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Inclusive Bible Generator',
+      title: 'Inclusive Bible',
       debugShowCheckedModeBanner: false,
       locale: _appLocale,
       supportedLocales: const [
@@ -152,6 +163,10 @@ class _MyAppState extends State<MyApp> {
         voiceVerseService: widget.voiceVerseService,
         contrastSampler: widget.contrastSampler,
         verseSearchOverride: widget.verseSearchOverride,
+        chapterFetcherOverride: widget.chapterFetcherOverride,
+        highlightService: widget.highlightService,
+        offlineBibleCache: widget.offlineBibleCache,
+        initialTabIndex: widget.initialTabIndex,
         highContrastUi: _highContrastUi,
         onHighContrastChanged: (bool value) {
           if (_highContrastUi != value) {
@@ -181,6 +196,10 @@ class MyHomePage extends StatefulWidget {
     String versionId,
     String lang,
   )? verseSearchOverride;
+  final ChapterVersesFetcher? chapterFetcherOverride;
+  final BibleHighlightService? highlightService;
+  final OfflineBibleCache? offlineBibleCache;
+  final int initialTabIndex;
   final bool highContrastUi;
   final ValueChanged<bool>? onHighContrastChanged;
   final ValueChanged<Locale>? onLocaleChanged;
@@ -195,6 +214,10 @@ class MyHomePage extends StatefulWidget {
     this.voiceVerseService,
     this.contrastSampler,
     this.verseSearchOverride,
+    this.chapterFetcherOverride,
+    this.highlightService,
+    this.offlineBibleCache,
+    this.initialTabIndex = 0,
     this.highContrastUi = false,
     this.onHighContrastChanged,
     this.onLocaleChanged,
@@ -226,6 +249,13 @@ class _MyHomePageState extends State<MyHomePage> {
     MapEntry(Colors.black, "color_black"),
   ];
 
+  static const List<VerseFontFamily> _curatedStyleFonts = [
+    VerseFontFamily.atkinsonHyperlegible,
+    VerseFontFamily.sans,
+    VerseFontFamily.lora,
+    VerseFontFamily.playfairDisplay,
+  ];
+
   static const List<MapEntry<String, VerseTextStyleOptions>> _stylePresets = [
     MapEntry(
       "preset_editorial",
@@ -241,30 +271,6 @@ class _MyHomePageState extends State<MyHomePage> {
       ),
     ),
     MapEntry(
-      "preset_minimal",
-      VerseTextStyleOptions(
-        fontFamily: VerseFontFamily.montserrat,
-        isBold: true,
-        isItalic: false,
-        shadow: VerseTextShadow.soft,
-        textAlign: TextAlign.left,
-        backdrop: VerseTextBackdrop.none,
-        lineHeight: 1.25,
-      ),
-    ),
-    MapEntry(
-      "preset_devotional",
-      VerseTextStyleOptions(
-        fontFamily: VerseFontFamily.lora,
-        isBold: false,
-        isItalic: true,
-        shadow: VerseTextShadow.none,
-        textAlign: TextAlign.center,
-        backdrop: VerseTextBackdrop.frosted,
-        lineHeight: 1.40,
-      ),
-    ),
-    MapEntry(
       "preset_wcag",
       VerseTextStyleOptions(
         fontFamily: VerseFontFamily.sans,
@@ -277,22 +283,9 @@ class _MyHomePageState extends State<MyHomePage> {
       ),
     ),
     MapEntry(
-      "preset_hyperlegible",
-      VerseTextStyleOptions(
-        fontFamily: VerseFontFamily.atkinsonHyperlegible,
-        isBold: true,
-        isItalic: false,
-        shadow: VerseTextShadow.none,
-        textAlign: TextAlign.left,
-        backdrop: VerseTextBackdrop.scrim,
-        lineHeight: 1.40,
-        letterSpacing: 0.20,
-      ),
-    ),
-    MapEntry(
       "preset_dyslexia",
       VerseTextStyleOptions(
-        fontFamily: VerseFontFamily.lexend,
+        fontFamily: VerseFontFamily.atkinsonHyperlegible,
         isBold: false,
         isItalic: false,
         shadow: VerseTextShadow.none,
@@ -311,6 +304,13 @@ class _MyHomePageState extends State<MyHomePage> {
   String? _copiedField;
   Timer? _copyFeedbackTimer;
   final ScrollController _workspaceScrollController = ScrollController();
+
+  static const int _tabBible = 0;
+  static const int _tabVerse = 1;
+  static const int _tabBackground = 2;
+  static const int _tabStyle = 3;
+  static const int _tabAudio = 4;
+  static const int _totalTabs = 5;
 
   static const List<String> _stepTabKeys = [
     "tab_verse",
@@ -334,6 +334,7 @@ class _MyHomePageState extends State<MyHomePage> {
   bool _geminiHandoffEnabled = false;
   bool _highContrastUiEnabled = false;
   bool _colorBlindUiEnabled = false;
+  bool _sermonModeEnabled = false;
   bool _hasSavedAdvancedPrefs = false;
   bool? _manualPreviewCollapsed;
   bool _isScrolledCollapsed = false;
@@ -356,7 +357,14 @@ class _MyHomePageState extends State<MyHomePage> {
   final ValueNotifier<(int, int)?> _spokenWordRangeNotifier =
       ValueNotifier<(int, int)?>(null);
 
-  int _selectedTabIndex = 0;
+  late int _selectedTabIndex = widget.initialTabIndex.clamp(0, _totalTabs - 1);
+  late bool _bibleTabVisited = _selectedTabIndex == _tabBible;
+  // ⚡ Bolt: Lazy-mount the Creator/Share workspace (VersePreviewCard + 4 tabs)
+  // symmetrically to _bibleTabVisited so launching on the Bible tab skips building
+  // offscreen preview TextPainter layouts and creator controls until Share is opened.
+  late bool _creatorTabVisited = _selectedTabIndex != _tabBible;
+  late int _lastCreatorTabIndex =
+      _selectedTabIndex >= _tabVerse ? _selectedTabIndex : _tabVerse;
 
   String currentLang = "Português (Brasil)";
   final List<String> languages = const [
@@ -539,7 +547,7 @@ class _MyHomePageState extends State<MyHomePage> {
   bool generateAudio = false;
   bool isPlayingAudioPreview = false;
   double _ttsSpeedMultiplier = 1.0;
-  static const List<double> _ttsSpeedOptions = [0.75, 1.0, 1.25, 1.5];
+  static const List<double> _ttsSpeedOptions = [0.75, 1.0, 1.5];
   String gender = "Female";
   final List<String> genders = const ["Female", "Male"];
 
@@ -824,7 +832,9 @@ class _MyHomePageState extends State<MyHomePage> {
           .map((e) => e.split('/').last)
           .toList();
       if (backgrounds.isEmpty) backgrounds = ["default.png"];
-      selectedBackground = backgrounds.first;
+      selectedBackground = backgrounds.contains("default.png")
+          ? "default.png"
+          : backgrounds.first;
     } catch (e) {
       if (kDebugMode) {
         debugPrint("Error loading backgrounds: $e");
@@ -905,6 +915,7 @@ class _MyHomePageState extends State<MyHomePage> {
           _geminiHandoffEnabled = decoded['gemini_handoff_enabled'] == true;
           _highContrastUiEnabled = decoded['high_contrast_ui'] == true;
           _colorBlindUiEnabled = decoded['color_blind_ui'] == true;
+          _sermonModeEnabled = decoded['sermon_mode_enabled'] == true;
           _copyAltOnShare = decoded['copy_alt_on_share'] == true;
           if (_highContrastUiEnabled) {
             widget.onHighContrastChanged?.call(true);
@@ -961,6 +972,7 @@ class _MyHomePageState extends State<MyHomePage> {
           'gemini_handoff_enabled': _geminiHandoffEnabled,
           'high_contrast_ui': _highContrastUiEnabled,
           'color_blind_ui': _colorBlindUiEnabled,
+          'sermon_mode_enabled': _sermonModeEnabled,
           'copy_alt_on_share': _copyAltOnShare,
         }),
       );
@@ -1221,19 +1233,21 @@ class _MyHomePageState extends State<MyHomePage> {
       final File selectedFile = File(image.path);
       bool isSafeImage = false;
       try {
-        final FileSystemEntityType entityType = await FileSystemEntity.type(
-          selectedFile.path,
-          followLinks: false,
-        );
-        if (entityType == FileSystemEntityType.file) {
-          final int fileSize = await selectedFile.length();
-          if (fileSize > 0 && fileSize <= 20 * 1024 * 1024) {
-            final List<int> headerBytes = await selectedFile
-                .openRead(0, 16)
-                .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
-            isSafeImage =
-                isValidRasterImageBytes(Uint8List.fromList(headerBytes)) &&
-                await hasSafeImageDimensionsFile(selectedFile.path);
+        if (!await hasSymbolicLinkInLineage(selectedFile.path)) {
+          final FileSystemEntityType entityType = await FileSystemEntity.type(
+            selectedFile.path,
+            followLinks: false,
+          );
+          if (entityType == FileSystemEntityType.file) {
+            final int fileSize = await selectedFile.length();
+            if (fileSize > 0 && fileSize <= 20 * 1024 * 1024) {
+              final List<int> headerBytes = await selectedFile
+                  .openRead(0, 16)
+                  .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
+              isSafeImage =
+                  isValidRasterImageBytes(Uint8List.fromList(headerBytes)) &&
+                  await hasSafeImageDimensionsFile(selectedFile.path);
+            }
           }
         }
       } catch (_) {
@@ -1285,11 +1299,21 @@ class _MyHomePageState extends State<MyHomePage> {
       "verse_search_theme_faith",
     ];
 
+    final FocusNode searchFocusNode = FocusNode();
     final BibleSearchResult? picked = await showDialog<BibleSearchResult>(
       context: context,
       builder: (BuildContext dialogContext) {
         return StatefulBuilder(
           builder: (BuildContext context, StateSetter setDialogState) {
+            void clearSearch() {
+              _verseSearchController.clear();
+              setDialogState(() {
+                results = const [];
+                hasSearched = false;
+              });
+              searchFocusNode.requestFocus();
+            }
+
             Future<void> runSearch(String rawQuery) async {
               final String q = rawQuery.trim();
               if (q.length < 2 || searching) return;
@@ -1326,13 +1350,19 @@ class _MyHomePageState extends State<MyHomePage> {
                       ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _verseSearchController,
                         builder: (context, value, _) {
+                          final String trimmedQuery = value.text.trim();
+                          final bool tooShort =
+                              trimmedQuery.isNotEmpty &&
+                              trimmedQuery.length < 2;
                           final bool canSearch =
-                              !searching && value.text.trim().length >= 2;
+                              !searching && trimmedQuery.length >= 2;
                           return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
                                 child: TextField(
                                   controller: _verseSearchController,
+                                  focusNode: searchFocusNode,
                                   // 🛡️ Sentinel: Cap search query length at the UI boundary (matches GetBibleAPI.searchVerses)
                                   maxLength: 160,
                                   autofocus: true,
@@ -1347,6 +1377,13 @@ class _MyHomePageState extends State<MyHomePage> {
                                       lang,
                                       "verse_search_hint",
                                     ),
+                                    helperText: tooShort
+                                        ? generator.getLocaleString(
+                                            lang,
+                                            "verse_search_min_chars_hint",
+                                          )
+                                        : null,
+                                    helperMaxLines: 2,
                                     border: const OutlineInputBorder(),
                                     isDense: true,
                                     suffixIconConstraints: const BoxConstraints(
@@ -1366,14 +1403,7 @@ class _MyHomePageState extends State<MyHomePage> {
                                             ),
                                             onPressed: searching
                                                 ? null
-                                                : () {
-                                                    _verseSearchController
-                                                        .clear();
-                                                    setDialogState(() {
-                                                      results = const [];
-                                                      hasSearched = false;
-                                                    });
-                                                  },
+                                                : clearSearch,
                                           )
                                         : null,
                                   ),
@@ -1416,7 +1446,13 @@ class _MyHomePageState extends State<MyHomePage> {
                                 ? null
                                 : () {
                                     HapticFeedback.selectionClick();
-                                    _verseSearchController.text = label;
+                                    _verseSearchController.value =
+                                        TextEditingValue(
+                                          text: label,
+                                          selection: TextSelection.collapsed(
+                                            offset: label.length,
+                                          ),
+                                        );
                                     runSearch(label);
                                   },
                           );
@@ -1449,12 +1485,51 @@ class _MyHomePageState extends State<MyHomePage> {
                       else if (results.isEmpty)
                         Semantics(
                           liveRegion: true,
-                          child: Text(
-                            generator.getLocaleString(
-                              lang,
-                              "verse_search_empty",
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12.0),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ExcludeSemantics(
+                                    child: Icon(
+                                      Icons.search_off,
+                                      size: 32,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    generator.getLocaleString(
+                                      lang,
+                                      "verse_search_empty",
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(0, 48),
+                                    ),
+                                    onPressed: clearSearch,
+                                    icon: const ExcludeSemantics(
+                                      child: Icon(Icons.clear, size: 18),
+                                    ),
+                                    label: Text(
+                                      generator.getLocaleString(
+                                        lang,
+                                        "clear_btn",
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                         )
                       else ...[
@@ -1532,6 +1607,8 @@ class _MyHomePageState extends State<MyHomePage> {
         );
       },
     );
+
+    searchFocusNode.dispose();
 
     if (picked != null && mounted) {
       setState(() {
@@ -1771,10 +1848,48 @@ class _MyHomePageState extends State<MyHomePage> {
     });
   }
 
+  void _setSermonMode(bool enabled) {
+    if (_sermonModeEnabled == enabled) return;
+    setState(() {
+      _sermonModeEnabled = enabled;
+      if (enabled && isPlayingAudioPreview) {
+        isPlayingAudioPreview = false;
+        _spokenWordRangeNotifier.value = null;
+      }
+    });
+    if (enabled) {
+      unawaited(ttsService.stop());
+    }
+    unawaited(_saveAdvancedPreferences());
+    final String lang = getLangKey();
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          generator.getLocaleString(
+            lang,
+            enabled ? "sermon_mode_enabled_msg" : "sermon_mode_disabled_msg",
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _listenForVerseByVoice() async {
     if (!_voiceInputAvailable || _isListeningVoice) return;
-    HapticFeedback.lightImpact();
     final String lang = getLangKey();
+    if (_sermonModeEnabled) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            generator.getLocaleString(lang, "sermon_mode_blocked_msg"),
+          ),
+        ),
+      );
+      return;
+    }
+    HapticFeedback.lightImpact();
     final String locale = TtsService.resolveTargetLocale(getAudioLangKey());
     setState(() {
       _isListeningVoice = true;
@@ -1807,6 +1922,27 @@ class _MyHomePageState extends State<MyHomePage> {
   }
 
   Future<void> _toggleAudioPreview() async {
+    if (_sermonModeEnabled) {
+      if (isPlayingAudioPreview) {
+        await ttsService.stop();
+        _spokenWordRangeNotifier.value = null;
+        setState(() => isPlayingAudioPreview = false);
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              generator.getLocaleString(
+                getLangKey(),
+                "sermon_mode_blocked_msg",
+              ),
+            ),
+          ),
+        );
+      }
+      return;
+    }
     HapticFeedback.selectionClick();
     if (isPlayingAudioPreview) {
       await ttsService.stop();
@@ -2141,6 +2277,41 @@ class _MyHomePageState extends State<MyHomePage> {
                         unawaited(_saveAdvancedPreferences());
                       },
                     ),
+                    const Divider(height: 16),
+                    SwitchListTile(
+                      key: const Key('sermon_mode_dialog_switch'),
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        generator.getLocaleString(lang, "sermon_mode_label"),
+                      ),
+                      subtitle: Text(
+                        generator.getLocaleString(lang, "sermon_mode_desc"),
+                      ),
+                      value: _sermonModeEnabled,
+                      onChanged: (bool value) {
+                        _setSermonMode(value);
+                        setDialogState(() {});
+                      },
+                    ),
+                    const Divider(height: 16),
+                    ListTile(
+                      key: const Key('about_credits_menu_item'),
+                      contentPadding: EdgeInsets.zero,
+                      minVerticalPadding: 12,
+                      leading: const ExcludeSemantics(
+                        child: Icon(Icons.info_outline),
+                      ),
+                      title: Text(
+                        generator.getLocaleString(lang, "about_tooltip"),
+                      ),
+                      trailing: const ExcludeSemantics(
+                        child: Icon(Icons.chevron_right_rounded),
+                      ),
+                      onTap: () {
+                        Navigator.of(dialogContext).pop();
+                        _showAboutDialog();
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -2192,14 +2363,23 @@ class _MyHomePageState extends State<MyHomePage> {
     );
 
     String? audioPath;
+    String? spokenCaption;
     if (generateAudio) {
+      final String audioLang = getAudioLangKey();
       audioPath = await ttsService.generateAudio(
         verse: verse,
         reference: reference,
-        lang: getAudioLangKey(),
+        lang: audioLang,
         gender: gender,
         speechRate: TtsService.documentarySpeechRate * _ttsSpeedMultiplier,
       );
+      if (audioPath != null) {
+        spokenCaption = TtsService.buildSpokenScript(
+          verse: verse,
+          reference: reference,
+          lang: audioLang,
+        );
+      }
     }
 
     final Rect shareOrigin = _resolveShareOriginRect();
@@ -2210,7 +2390,7 @@ class _MyHomePageState extends State<MyHomePage> {
       shareMessageOverride: shareMessage,
       referenceTitle: reference,
       languageCode: getAudioLangKey(),
-      spokenCaption: "$reference — $verse",
+      spokenCaption: spokenCaption,
       copyAltTextToClipboard: _copyAltOnShare,
       audioPath: audioPath,
       sharePositionOrigin: shareOrigin,
@@ -3582,7 +3762,7 @@ class _MyHomePageState extends State<MyHomePage> {
             },
           ),
         ],
-        _buildContrastWarningCard(lang, tabIndex: 1),
+        _buildContrastWarningCard(lang, tabIndex: _tabBackground),
         _buildStepNavigationRow(lang, 1),
       ],
     );
@@ -3867,8 +4047,8 @@ class _MyHomePageState extends State<MyHomePage> {
     return AnimatedBuilder(
       animation: _contrastListenable,
       builder: (context, _) {
-        // ⚡ Bolt: Skip tone badge luminance calculations & widget builds when Background tab (1) is inactive
-        if (_selectedTabIndex != 1) {
+        // ⚡ Bolt: Skip tone badge luminance calculations & widget builds when Background tab is inactive
+        if (_selectedTabIndex != _tabBackground) {
           return const SizedBox.shrink();
         }
         final double bgLum = _effectiveBackgroundLuminance();
@@ -4299,6 +4479,52 @@ class _MyHomePageState extends State<MyHomePage> {
     );
   }
 
+  Widget _buildCollapsibleCategory({
+    Key? key,
+    required String title,
+    String? currentValue,
+    IconData? icon,
+    required Widget child,
+  }) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    return Card.outlined(
+      key: key,
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          expandedAlignment: Alignment.centerLeft,
+          leading: icon != null
+              ? ExcludeSemantics(
+                  child: Icon(icon, size: 18, color: colors.primary),
+                )
+              : null,
+          title: Text(
+            title,
+            style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          subtitle: currentValue != null && currentValue.isNotEmpty
+              ? Text(
+                  currentValue,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                )
+              : null,
+          children: [child],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStyleTab(String lang) {
     final List<Map<String, String>> ratios = [
       {"value": "1:1", "key": "ratio_square"},
@@ -4307,83 +4533,76 @@ class _MyHomePageState extends State<MyHomePage> {
       {"value": "4:3", "key": "ratio_landscape"},
     ];
 
+    final Map<String, String> activeRatioEntry = ratios.firstWhere(
+      (r) => r["value"] == aspectRatioStr,
+      orElse: () => ratios.first,
+    );
+    final String activeRatioLabel = generator.getLocaleString(
+      lang,
+      activeRatioEntry["key"]!,
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Semantics(
-          header: true,
-          child: Text(
-            generator.getLocaleString(lang, "aspect_ratio_label"),
-            style: const TextStyle(fontWeight: FontWeight.w600),
+        _buildCollapsibleCategory(
+          key: const Key('style_category_aspect_ratio'),
+          title: generator.getLocaleString(lang, "aspect_ratio_label"),
+          currentValue: activeRatioLabel.isNotEmpty
+              ? activeRatioLabel
+              : aspectRatioStr,
+          icon: Icons.aspect_ratio_rounded,
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: ratios.map((r) {
+              final String val = r["value"]!;
+              final String label = generator.getLocaleString(lang, r["key"]!);
+              return ChoiceChip(
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+                label: Text(label.isNotEmpty ? label : val),
+                selected: aspectRatioStr == val,
+                onSelected: (_) => setState(() => aspectRatioStr = val),
+              );
+            }).toList(),
           ),
         ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: ratios.map((r) {
-            final String val = r["value"]!;
-            final String label = generator.getLocaleString(lang, r["key"]!);
-            return ChoiceChip(
-              materialTapTargetSize: MaterialTapTargetSize.padded,
-              label: Text(label.isNotEmpty ? label : val),
-              selected: aspectRatioStr == val,
-              onSelected: (_) => setState(() => aspectRatioStr = val),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 12),
-        ValueListenableBuilder<VerseTextStyleOptions>(
-          valueListenable: _textStyleNotifier,
-          builder: (context, textStyle, _) {
+        const SizedBox(height: 10),
+        // ⚡ Bolt: Scope each typography/readability control group to its own selected
+        // slice of _textStyleNotifier so 60Hz Line/Letter spacing drags and chip taps
+        // skip rebuilding unrelated chips, SegmentedButton, and sibling sliders.
+        Builder(
+          builder: (context) {
             final ThemeData theme = Theme.of(context);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Card.outlined(
-                  key: _typographySectionKey,
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            Semantics(
-                              header: true,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ExcludeSemantics(
-                                    child: Icon(
-                                      Icons.text_fields,
-                                      size: 18,
-                                      color: theme.colorScheme.primary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      generator.getLocaleString(
-                                        lang,
-                                        "typography_section_title",
-                                      ),
-                                      style: theme.textTheme.titleSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (!textStyle.isDefault)
-                              TextButton.icon(
+                _ListenableSliceBuilder<
+                  VerseTextStyleOptions,
+                  (VerseFontFamily, bool)
+                >(
+                  listenable: _textStyleNotifier,
+                  selector: (s) => (s.fontFamily, s.isDefault),
+                  builder: (context, typoHeader) {
+                    final (activeFamily, isDefault) = typoHeader;
+                    return _buildCollapsibleCategory(
+                      key: _typographySectionKey,
+                      title: generator.getLocaleString(
+                        lang,
+                        "typography_section_title",
+                      ),
+                      currentValue: generator.getLocaleString(
+                        lang,
+                        activeFamily.localeKey,
+                      ),
+                      icon: Icons.text_fields,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (!isDefault)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
                                 style: TextButton.styleFrom(
                                   minimumSize: const Size(0, 48),
                                 ),
@@ -4403,352 +4622,447 @@ class _MyHomePageState extends State<MyHomePage> {
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          generator.getLocaleString(
-                            lang,
-                            "style_presets_label",
+                            ),
+                          Text(
+                            generator.getLocaleString(
+                              lang,
+                              "style_presets_label",
+                            ),
+                            style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: _stylePresets.map((entry) {
-                            final String label = generator.getLocaleString(
-                              lang,
-                              entry.key,
-                            );
-                            final VerseTextStyleOptions preset = entry.value;
-                            return ChoiceChip(
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.padded,
-                              label: Text(
-                                label,
-                                style: VersePreviewCard.resolveBaseTextStyle(
-                                  preset.fontFamily,
-                                ),
-                              ),
-                              selected: textStyle == preset,
-                              onSelected: (_) {
-                                HapticFeedback.selectionClick();
-                                _updateTextStyle(preset);
-                              },
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          generator.getLocaleString(lang, "font_type_label"),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: VerseFontFamily.values.map((family) {
-                            final String label = generator.getLocaleString(
-                              lang,
-                              family.localeKey,
-                            );
-                            final TextStyle previewStyle =
-                                VersePreviewCard.resolveBaseTextStyle(family);
-                            return ChoiceChip(
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.padded,
-                              label: Text(label, style: previewStyle),
-                              selected: textStyle.fontFamily == family,
-                              onSelected: (_) {
-                                HapticFeedback.selectionClick();
-                                _updateTextStyle(
-                                  textStyle.copyWith(fontFamily: family),
-                                );
-                              },
-                            );
-                          }).toList(),
-                        ),
-                        if (textStyle.fontFamily == VerseFontFamily.cursive)
-                          ValueListenableBuilder<TextEditingValue>(
-                            valueListenable: verseController,
-                            builder: (context, verseVal, _) {
-                              if (verseVal.text.trim().length <= 80) {
-                                return const SizedBox.shrink();
-                              }
-                              return Semantics(
-                                liveRegion: true,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(top: 10.0),
-                                  child: Card(
-                                    margin: EdgeInsets.zero,
-                                    color: theme.colorScheme.tertiaryContainer,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12.0,
-                                        vertical: 6.0,
+                          const SizedBox(height: 6),
+                          _ListenableSliceBuilder<VerseTextStyleOptions, int>(
+                            listenable: _textStyleNotifier,
+                            selector: (s) => _stylePresets.indexWhere(
+                              (entry) => entry.value == s,
+                            ),
+                            builder: (context, activePresetIndex) {
+                              return Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (int i = 0; i < _stylePresets.length; i++)
+                                    ChoiceChip(
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.padded,
+                                      label: Text(
+                                        generator.getLocaleString(
+                                          lang,
+                                          _stylePresets[i].key,
+                                        ),
+                                        style:
+                                            VersePreviewCard.resolveBaseTextStyle(
+                                              _stylePresets[i].value.fontFamily,
+                                            ),
                                       ),
-                                      child: Row(
-                                        children: [
-                                          ExcludeSemantics(
-                                            child: Icon(
-                                              Icons.visibility_outlined,
-                                              size: 20,
-                                              color: theme
-                                                  .colorScheme
-                                                  .onTertiaryContainer,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              generator.getLocaleString(
-                                                lang,
-                                                "script_legibility_tip",
-                                              ),
-                                              style: theme.textTheme.bodySmall
-                                                  ?.copyWith(
-                                                    color: theme
-                                                        .colorScheme
-                                                        .onTertiaryContainer,
-                                                  ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          TextButton(
-                                            style: TextButton.styleFrom(
-                                              minimumSize: const Size(0, 48),
-                                              foregroundColor: theme
-                                                  .colorScheme
-                                                  .onTertiaryContainer,
-                                            ),
-                                            onPressed: () {
-                                              HapticFeedback.selectionClick();
-                                              _updateTextStyle(
-                                                textStyle.copyWith(
-                                                  fontFamily:
-                                                      VerseFontFamily.lora,
-                                                ),
-                                              );
-                                            },
-                                            child: Text(
-                                              generator.getLocaleString(
-                                                lang,
-                                                "script_legibility_fix_btn",
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                      selected: activePresetIndex == i,
+                                      onSelected: (_) {
+                                        HapticFeedback.selectionClick();
+                                        _updateTextStyle(
+                                          _stylePresets[i].value,
+                                        );
+                                      },
                                     ),
+                                ],
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          _ListenableSliceBuilder<
+                            VerseTextStyleOptions,
+                            VerseFontFamily
+                          >(
+                            listenable: _textStyleNotifier,
+                            selector: (s) => s.fontFamily,
+                            builder: (context, selectedFamily) {
+                              return _buildCollapsibleCategory(
+                                key: const Key('style_category_font_type'),
+                                title: generator.getLocaleString(
+                                  lang,
+                                  "font_type_label",
+                                ),
+                                currentValue: generator.getLocaleString(
+                                  lang,
+                                  selectedFamily.localeKey,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: _curatedStyleFonts.map((
+                                    family,
+                                  ) {
+                                    final String label = generator
+                                        .getLocaleString(
+                                          lang,
+                                          family.localeKey,
+                                        );
+                                    final TextStyle previewStyle =
+                                        VersePreviewCard.resolveBaseTextStyle(
+                                          family,
+                                        );
+                                    return ChoiceChip(
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.padded,
+                                      label: Text(label, style: previewStyle),
+                                      selected: selectedFamily == family,
+                                      onSelected: (_) {
+                                        HapticFeedback.selectionClick();
+                                        _updateTextStyle(
+                                          _textStyleNotifier.value.copyWith(
+                                            fontFamily: family,
+                                          ),
+                                        );
+                                      },
+                                    );
+                                  }).toList(),
+                                ),
+                                if (selectedFamily == VerseFontFamily.cursive)
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: verseController,
+                                    builder: (context, verseVal, _) {
+                                      if (verseVal.text.trim().length <= 80) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      return Semantics(
+                                        liveRegion: true,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 10.0,
+                                          ),
+                                          child: Card(
+                                            margin: EdgeInsets.zero,
+                                            color: theme
+                                                .colorScheme
+                                                .tertiaryContainer,
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12.0,
+                                                    vertical: 6.0,
+                                                  ),
+                                              child: Row(
+                                                children: [
+                                                  ExcludeSemantics(
+                                                    child: Icon(
+                                                      Icons.visibility_outlined,
+                                                      size: 20,
+                                                      color: theme
+                                                          .colorScheme
+                                                          .onTertiaryContainer,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Text(
+                                                      generator.getLocaleString(
+                                                        lang,
+                                                        "script_legibility_tip",
+                                                      ),
+                                                      style: theme
+                                                          .textTheme
+                                                          .bodySmall
+                                                          ?.copyWith(
+                                                            color: theme
+                                                                .colorScheme
+                                                                .onTertiaryContainer,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  TextButton(
+                                                    style: TextButton.styleFrom(
+                                                      minimumSize: const Size(
+                                                        0,
+                                                        48,
+                                                      ),
+                                                      foregroundColor: theme
+                                                          .colorScheme
+                                                          .onTertiaryContainer,
+                                                    ),
+                                                    onPressed: () {
+                                                      HapticFeedback.selectionClick();
+                                                      _updateTextStyle(
+                                                        _textStyleNotifier.value
+                                                            .copyWith(
+                                                              fontFamily:
+                                                                  VerseFontFamily
+                                                                      .lora,
+                                                            ),
+                                                      );
+                                                    },
+                                                    child: Text(
+                                                      generator.getLocaleString(
+                                                        lang,
+                                                        "script_legibility_fix_btn",
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
                                   ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          _ListenableSliceBuilder<
+                            VerseTextStyleOptions,
+                            (bool, bool)
+                          >(
+                            listenable: _textStyleNotifier,
+                            selector: (s) => (s.isBold, s.isItalic),
+                            builder: (context, formatFlags) {
+                              final (isBold, isItalic) = formatFlags;
+                              final List<String> activeFormats = [
+                                if (isBold)
+                                  generator.getLocaleString(
+                                    lang,
+                                    "font_bold_label",
+                                  ),
+                                if (isItalic)
+                                  generator.getLocaleString(
+                                    lang,
+                                    "font_italic_label",
+                                  ),
+                              ];
+                              return _buildCollapsibleCategory(
+                                key: const Key('style_category_font_style'),
+                                title: generator.getLocaleString(
+                                  lang,
+                                  "font_format_label",
+                                ),
+                                currentValue: activeFormats.isEmpty
+                                    ? 'Regular'
+                                    : activeFormats.join(' · '),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    FilterChip(
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.padded,
+                                      avatar: const ExcludeSemantics(
+                                        child: Icon(
+                                          Icons.format_bold,
+                                          size: 18,
+                                        ),
+                                      ),
+                                      label: Text(
+                                        generator.getLocaleString(
+                                          lang,
+                                          "font_bold_label",
+                                        ),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      selected: isBold,
+                                      onSelected: (selected) {
+                                        HapticFeedback.selectionClick();
+                                        _updateTextStyle(
+                                          _textStyleNotifier.value.copyWith(
+                                            isBold: selected,
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    FilterChip(
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.padded,
+                                      avatar: const ExcludeSemantics(
+                                        child: Icon(
+                                          Icons.format_italic,
+                                          size: 18,
+                                        ),
+                                      ),
+                                      label: Text(
+                                        generator.getLocaleString(
+                                          lang,
+                                          "font_italic_label",
+                                        ),
+                                        style: const TextStyle(
+                                          fontStyle: FontStyle.italic,
+                                        ),
+                                      ),
+                                      selected: isItalic,
+                                      onSelected: (selected) {
+                                        HapticFeedback.selectionClick();
+                                        _updateTextStyle(
+                                          _textStyleNotifier.value.copyWith(
+                                            isItalic: selected,
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
                               );
                             },
                           ),
                         const SizedBox(height: 12),
                         Text(
-                          generator.getLocaleString(lang, "font_format_label"),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            FilterChip(
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.padded,
-                              avatar: const ExcludeSemantics(
-                                child: Icon(Icons.format_bold, size: 18),
-                              ),
-                              label: Text(
-                                generator.getLocaleString(
-                                  lang,
-                                  "font_bold_label",
-                                ),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              selected: textStyle.isBold,
-                              onSelected: (selected) {
-                                HapticFeedback.selectionClick();
-                                _updateTextStyle(
-                                  textStyle.copyWith(isBold: selected),
-                                );
-                              },
-                            ),
-                            FilterChip(
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.padded,
-                              avatar: const ExcludeSemantics(
-                                child: Icon(Icons.format_italic, size: 18),
-                              ),
-                              label: Text(
-                                generator.getLocaleString(
-                                  lang,
-                                  "font_italic_label",
-                                ),
-                                style: const TextStyle(
-                                  fontStyle: FontStyle.italic,
-                                ),
-                              ),
-                              selected: textStyle.isItalic,
-                              onSelected: (selected) {
-                                HapticFeedback.selectionClick();
-                                _updateTextStyle(
-                                  textStyle.copyWith(isItalic: selected),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
                           generator.getLocaleString(lang, "text_align_label"),
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 6),
-                        Semantics(
-                          label: generator.getLocaleString(
-                            lang,
-                            "text_align_label",
-                          ),
-                          child: MediaQuery.textScalerOf(context).scale(14) > 20
-                              ? Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    for (final entry in const [
-                                      (
-                                        TextAlign.left,
-                                        "align_left",
-                                        Icons.format_align_left,
-                                      ),
-                                      (
-                                        TextAlign.center,
-                                        "align_center",
-                                        Icons.format_align_center,
-                                      ),
-                                      (
-                                        TextAlign.right,
-                                        "align_right",
-                                        Icons.format_align_right,
-                                      ),
-                                    ])
-                                      ChoiceChip(
-                                        materialTapTargetSize:
-                                            MaterialTapTargetSize.padded,
-                                        avatar: ExcludeSemantics(
-                                          child: Icon(entry.$3, size: 18),
-                                        ),
-                                        label: Text(
-                                          generator.getLocaleString(
-                                            lang,
-                                            entry.$2,
+                        _ListenableSliceBuilder<
+                          VerseTextStyleOptions,
+                          TextAlign
+                        >(
+                          listenable: _textStyleNotifier,
+                          selector: (s) => s.textAlign,
+                          builder: (context, selectedAlign) {
+                            return Semantics(
+                              label: generator.getLocaleString(
+                                lang,
+                                "text_align_label",
+                              ),
+                              child: MediaQuery.textScalerOf(context).scale(14) > 20
+                                  ? Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        for (final entry in const [
+                                          (
+                                            TextAlign.left,
+                                            "align_left",
+                                            Icons.format_align_left,
+                                          ),
+                                          (
+                                            TextAlign.center,
+                                            "align_center",
+                                            Icons.format_align_center,
+                                          ),
+                                          (
+                                            TextAlign.right,
+                                            "align_right",
+                                            Icons.format_align_right,
+                                          ),
+                                        ])
+                                          ChoiceChip(
+                                            materialTapTargetSize:
+                                                MaterialTapTargetSize.padded,
+                                            avatar: ExcludeSemantics(
+                                              child: Icon(entry.$3, size: 18),
+                                            ),
+                                            label: Text(
+                                              generator.getLocaleString(
+                                                lang,
+                                                entry.$2,
+                                              ),
+                                            ),
+                                            selected: selectedAlign == entry.$1,
+                                            onSelected: (_) {
+                                              HapticFeedback.selectionClick();
+                                              _updateTextStyle(
+                                                _textStyleNotifier.value
+                                                    .copyWith(
+                                                      textAlign: entry.$1,
+                                                    ),
+                                              );
+                                            },
+                                          ),
+                                      ],
+                                    )
+                                  : SizedBox(
+                                      width: double.infinity,
+                                      child: SegmentedButton<TextAlign>(
+                                        style: const ButtonStyle(
+                                          minimumSize: WidgetStatePropertyAll(
+                                            Size(0, 48),
                                           ),
                                         ),
-                                        selected:
-                                            textStyle.textAlign == entry.$1,
-                                        onSelected: (_) {
-                                          HapticFeedback.selectionClick();
-                                          _updateTextStyle(
-                                            textStyle.copyWith(
-                                              textAlign: entry.$1,
+                                        segments: [
+                                          ButtonSegment<TextAlign>(
+                                            value: TextAlign.left,
+                                            tooltip: generator.getLocaleString(
+                                              lang,
+                                              "align_left",
                                             ),
-                                          );
-                                        },
-                                      ),
-                                  ],
-                                )
-                              : SizedBox(
-                                  width: double.infinity,
-                                  child: SegmentedButton<TextAlign>(
-                                    style: const ButtonStyle(
-                                      minimumSize: WidgetStatePropertyAll(
-                                        Size(0, 48),
+                                            icon: const ExcludeSemantics(
+                                              child: Icon(
+                                                Icons.format_align_left,
+                                                size: 18,
+                                              ),
+                                            ),
+                                            label: Text(
+                                              generator.getLocaleString(
+                                                lang,
+                                                "align_left",
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          ButtonSegment<TextAlign>(
+                                            value: TextAlign.center,
+                                            tooltip: generator.getLocaleString(
+                                              lang,
+                                              "align_center",
+                                            ),
+                                            icon: const ExcludeSemantics(
+                                              child: Icon(
+                                                Icons.format_align_center,
+                                                size: 18,
+                                              ),
+                                            ),
+                                            label: Text(
+                                              generator.getLocaleString(
+                                                lang,
+                                                "align_center",
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          ButtonSegment<TextAlign>(
+                                            value: TextAlign.right,
+                                            tooltip: generator.getLocaleString(
+                                              lang,
+                                              "align_right",
+                                            ),
+                                            icon: const ExcludeSemantics(
+                                              child: Icon(
+                                                Icons.format_align_right,
+                                                size: 18,
+                                              ),
+                                            ),
+                                            label: Text(
+                                              generator.getLocaleString(
+                                                lang,
+                                                "align_right",
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                        selected: {selectedAlign},
+                                        onSelectionChanged:
+                                            (Set<TextAlign> selection) {
+                                              if (selection.isEmpty) return;
+                                              HapticFeedback.selectionClick();
+                                              _updateTextStyle(
+                                                _textStyleNotifier.value
+                                                    .copyWith(
+                                                      textAlign:
+                                                          selection.first,
+                                                    ),
+                                              );
+                                            },
                                       ),
                                     ),
-                                    segments: [
-                                      ButtonSegment<TextAlign>(
-                                        value: TextAlign.left,
-                                        tooltip: generator.getLocaleString(
-                                          lang,
-                                          "align_left",
-                                        ),
-                                        icon: const ExcludeSemantics(
-                                          child: Icon(
-                                            Icons.format_align_left,
-                                            size: 18,
-                                          ),
-                                        ),
-                                        label: Text(
-                                          generator.getLocaleString(
-                                            lang,
-                                            "align_left",
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      ButtonSegment<TextAlign>(
-                                        value: TextAlign.center,
-                                        tooltip: generator.getLocaleString(
-                                          lang,
-                                          "align_center",
-                                        ),
-                                        icon: const ExcludeSemantics(
-                                          child: Icon(
-                                            Icons.format_align_center,
-                                            size: 18,
-                                          ),
-                                        ),
-                                        label: Text(
-                                          generator.getLocaleString(
-                                            lang,
-                                            "align_center",
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      ButtonSegment<TextAlign>(
-                                        value: TextAlign.right,
-                                        tooltip: generator.getLocaleString(
-                                          lang,
-                                          "align_right",
-                                        ),
-                                        icon: const ExcludeSemantics(
-                                          child: Icon(
-                                            Icons.format_align_right,
-                                            size: 18,
-                                          ),
-                                        ),
-                                        label: Text(
-                                          generator.getLocaleString(
-                                            lang,
-                                            "align_right",
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                    selected: {textStyle.textAlign},
-                                    onSelectionChanged:
-                                        (Set<TextAlign> selection) {
-                                          if (selection.isEmpty) return;
-                                          HapticFeedback.selectionClick();
-                                          _updateTextStyle(
-                                            textStyle.copyWith(
-                                              textAlign: selection.first,
-                                            ),
-                                          );
-                                        },
-                                  ),
-                                ),
+                            );
+                          },
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -4756,33 +5070,45 @@ class _MyHomePageState extends State<MyHomePage> {
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: VerseCardAccent.values.map((accent) {
-                            final String label = generator.getLocaleString(
-                              lang,
-                              accent.localeKey,
-                            );
-                            return ChoiceChip(
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.padded,
-                              label: Text(label),
-                              selected: textStyle.accent == accent,
-                              onSelected: (_) {
-                                HapticFeedback.selectionClick();
-                                _updateTextStyle(
-                                  textStyle.copyWith(accent: accent),
+                        _ListenableSliceBuilder<
+                          VerseTextStyleOptions,
+                          VerseCardAccent
+                        >(
+                          listenable: _textStyleNotifier,
+                          selector: (s) => s.accent,
+                          builder: (context, selectedAccent) {
+                            return Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: VerseCardAccent.values.map((accent) {
+                                final String label = generator.getLocaleString(
+                                  lang,
+                                  accent.localeKey,
                                 );
-                              },
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                    ),
-                  ),
+                                return ChoiceChip(
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.padded,
+                                  label: Text(label),
+                                  selected: selectedAccent == accent,
+                                  onSelected: (_) {
+                                    HapticFeedback.selectionClick();
+                                    _updateTextStyle(
+                                      _textStyleNotifier.value.copyWith(
+                                        accent: accent,
+                                      ),
+                                    );
+                                  },
+                                );
+                                }).toList(),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Card.outlined(
                   margin: EdgeInsets.zero,
                   child: Padding(
@@ -4817,295 +5143,366 @@ class _MyHomePageState extends State<MyHomePage> {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          generator.getLocaleString(lang, "text_shadow_label"),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: VerseTextShadow.values.map((shadow) {
-                            final String label = generator.getLocaleString(
-                              lang,
-                              shadow.localeKey,
-                            );
-                            return ChoiceChip(
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.padded,
-                              label: Text(label),
-                              selected: textStyle.shadow == shadow,
-                              onSelected: (_) {
-                                HapticFeedback.selectionClick();
-                                _updateTextStyle(
-                                  textStyle.copyWith(shadow: shadow),
-                                );
-                              },
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          generator.getLocaleString(
-                            lang,
-                            "text_backdrop_label",
-                          ),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: VerseTextBackdrop.values.map((backdrop) {
-                            final String label = generator.getLocaleString(
-                              lang,
-                              backdrop.localeKey,
-                            );
-                            return ChoiceChip(
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.padded,
-                              label: Text(label),
-                              selected: textStyle.backdrop == backdrop,
-                              onSelected: (_) {
-                                HapticFeedback.selectionClick();
-                                _updateTextStyle(
-                                  textStyle.copyWith(backdrop: backdrop),
-                                );
-                              },
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                "${generator.getLocaleString(lang, "line_spacing_label")}: ${textStyle.lineHeight.toStringAsFixed(2)}x",
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            if ((textStyle.lineHeight -
-                                        VerseTextStyleOptions
-                                            .defaultLineHeight)
-                                    .abs() >
-                                0.01)
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  minimumSize: const Size(0, 48),
-                                ),
-                                onPressed: () {
-                                  HapticFeedback.selectionClick();
-                                  _updateTextStyle(
-                                    textStyle.copyWith(
-                                      lineHeight: VerseTextStyleOptions
-                                          .defaultLineHeight,
-                                    ),
-                                  );
-                                },
-                                icon: const ExcludeSemantics(
-                                  child: Icon(Icons.restart_alt, size: 16),
-                                ),
-                                label: Text(
-                                  generator.getLocaleString(
-                                    lang,
-                                    "reset_line_spacing_btn",
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        Row(
-                          children: [
-                            IconButton(
-                              constraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              tooltip: generator.getLocaleString(
+                        _ListenableSliceBuilder<
+                          VerseTextStyleOptions,
+                          VerseTextShadow
+                        >(
+                          listenable: _textStyleNotifier,
+                          selector: (s) => s.shadow,
+                          builder: (context, selectedShadow) {
+                            return _buildCollapsibleCategory(
+                              key: const Key('style_category_text_shadow'),
+                              title: generator.getLocaleString(
                                 lang,
-                                "decrease_line_spacing_tooltip",
+                                "text_shadow_label",
                               ),
-                              onPressed: textStyle.lineHeight > 1.01
-                                  ? () {
+                              currentValue: generator.getLocaleString(
+                                lang,
+                                selectedShadow.localeKey,
+                              ),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: VerseTextShadow.values.map((shadow) {
+                                  final String label = generator
+                                      .getLocaleString(
+                                        lang,
+                                        shadow.localeKey,
+                                      );
+                                  return ChoiceChip(
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.padded,
+                                    label: Text(label),
+                                    selected: selectedShadow == shadow,
+                                    onSelected: (_) {
                                       HapticFeedback.selectionClick();
-                                      final double next = double.parse(
-                                        (textStyle.lineHeight - 0.05)
-                                            .clamp(1.0, 2.0)
-                                            .toStringAsFixed(2),
-                                      );
                                       _updateTextStyle(
-                                        textStyle.copyWith(lineHeight: next),
+                                        _textStyleNotifier.value.copyWith(
+                                          shadow: shadow,
+                                        ),
                                       );
-                                    }
-                                  : null,
-                              icon: const Icon(Icons.remove),
-                            ),
-                            Expanded(
-                              child: Slider(
-                                value: textStyle.lineHeight,
-                                min: 1.0,
-                                max: 2.0,
-                                divisions: 20,
-                                label:
-                                    "${textStyle.lineHeight.toStringAsFixed(2)}x",
-                                semanticFormatterCallback: (v) =>
-                                    "${generator.getLocaleString(lang, "line_spacing_label")}: ${v.toStringAsFixed(2)}x",
-                                onChanged: (v) {
-                                  _updateTextStyle(
-                                    textStyle.copyWith(
-                                      lineHeight: double.parse(
-                                        v.toStringAsFixed(2),
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        _ListenableSliceBuilder<
+                          VerseTextStyleOptions,
+                          VerseTextBackdrop
+                        >(
+                          listenable: _textStyleNotifier,
+                          selector: (s) => s.backdrop,
+                          builder: (context, selectedBackdrop) {
+                            return _buildCollapsibleCategory(
+                              key: const Key('style_category_text_backdrop'),
+                              title: generator.getLocaleString(
+                                lang,
+                                "text_backdrop_label",
+                              ),
+                              currentValue: generator.getLocaleString(
+                                lang,
+                                selectedBackdrop.localeKey,
+                              ),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: VerseTextBackdrop.values.map((
+                                  backdrop,
+                                ) {
+                                  final String label = generator
+                                      .getLocaleString(
+                                        lang,
+                                        backdrop.localeKey,
+                                      );
+                                  return ChoiceChip(
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.padded,
+                                    label: Text(label),
+                                    selected: selectedBackdrop == backdrop,
+                                    onSelected: (_) {
+                                      HapticFeedback.selectionClick();
+                                      _updateTextStyle(
+                                        _textStyleNotifier.value.copyWith(
+                                          backdrop: backdrop,
+                                        ),
+                                      );
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        _ListenableSliceBuilder<VerseTextStyleOptions, double>(
+                          listenable: _textStyleNotifier,
+                          selector: (s) => s.lineHeight,
+                          builder: (context, lineHeight) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        "${generator.getLocaleString(lang, "line_spacing_label")}: ${lineHeight.toStringAsFixed(2)}x",
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                       ),
                                     ),
-                                  );
-                                },
-                              ),
-                            ),
-                            IconButton(
-                              constraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              tooltip: generator.getLocaleString(
-                                lang,
-                                "increase_line_spacing_tooltip",
-                              ),
-                              onPressed: textStyle.lineHeight < 1.99
-                                  ? () {
-                                      HapticFeedback.selectionClick();
-                                      final double next = double.parse(
-                                        (textStyle.lineHeight + 0.05)
-                                            .clamp(1.0, 2.0)
-                                            .toStringAsFixed(2),
-                                      );
-                                      _updateTextStyle(
-                                        textStyle.copyWith(lineHeight: next),
-                                      );
-                                    }
-                                  : null,
-                              icon: const Icon(Icons.add),
-                            ),
-                          ],
+                                    if ((lineHeight -
+                                                VerseTextStyleOptions
+                                                    .defaultLineHeight)
+                                            .abs() >
+                                        0.01)
+                                      TextButton.icon(
+                                        style: TextButton.styleFrom(
+                                          minimumSize: const Size(0, 48),
+                                        ),
+                                        onPressed: () {
+                                          HapticFeedback.selectionClick();
+                                          _updateTextStyle(
+                                            _textStyleNotifier.value.copyWith(
+                                              lineHeight: VerseTextStyleOptions
+                                                  .defaultLineHeight,
+                                            ),
+                                          );
+                                        },
+                                        icon: const ExcludeSemantics(
+                                          child: Icon(
+                                            Icons.restart_alt,
+                                            size: 16,
+                                          ),
+                                        ),
+                                        label: Text(
+                                          generator.getLocaleString(
+                                            lang,
+                                            "reset_line_spacing_btn",
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                Row(
+                                  children: [
+                                    IconButton(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 48,
+                                        minHeight: 48,
+                                      ),
+                                      tooltip: generator.getLocaleString(
+                                        lang,
+                                        "decrease_line_spacing_tooltip",
+                                      ),
+                                      onPressed: lineHeight > 1.01
+                                          ? () {
+                                              HapticFeedback.selectionClick();
+                                              final double next = double.parse(
+                                                (lineHeight - 0.05)
+                                                    .clamp(1.0, 2.0)
+                                                    .toStringAsFixed(2),
+                                              );
+                                              _updateTextStyle(
+                                                _textStyleNotifier.value
+                                                    .copyWith(lineHeight: next),
+                                              );
+                                            }
+                                          : null,
+                                      icon: const Icon(Icons.remove),
+                                    ),
+                                    Expanded(
+                                      child: Slider(
+                                        value: lineHeight,
+                                        min: 1.0,
+                                        max: 2.0,
+                                        divisions: 20,
+                                        label:
+                                            "${lineHeight.toStringAsFixed(2)}x",
+                                        semanticFormatterCallback: (v) =>
+                                            "${generator.getLocaleString(lang, "line_spacing_label")}: ${v.toStringAsFixed(2)}x",
+                                        onChanged: (v) {
+                                          _updateTextStyle(
+                                            _textStyleNotifier.value.copyWith(
+                                              lineHeight: double.parse(
+                                                v.toStringAsFixed(2),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                    IconButton(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 48,
+                                        minHeight: 48,
+                                      ),
+                                      tooltip: generator.getLocaleString(
+                                        lang,
+                                        "increase_line_spacing_tooltip",
+                                      ),
+                                      onPressed: lineHeight < 1.99
+                                          ? () {
+                                              HapticFeedback.selectionClick();
+                                              final double next = double.parse(
+                                                (lineHeight + 0.05)
+                                                    .clamp(1.0, 2.0)
+                                                    .toStringAsFixed(2),
+                                              );
+                                              _updateTextStyle(
+                                                _textStyleNotifier.value
+                                                    .copyWith(lineHeight: next),
+                                              );
+                                            }
+                                          : null,
+                                      icon: const Icon(Icons.add),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            );
+                          },
                         ),
                         const SizedBox(height: 8),
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            Text(
-                              "${generator.getLocaleString(lang, "letter_spacing_label")}: ${textStyle.letterSpacing.toStringAsFixed(1)}",
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if ((textStyle.letterSpacing -
-                                        VerseTextStyleOptions
-                                            .defaultLetterSpacing)
-                                    .abs() >
-                                0.05)
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  minimumSize: const Size(0, 48),
-                                ),
-                                onPressed: () {
-                                  HapticFeedback.selectionClick();
-                                  _updateTextStyle(
-                                    textStyle.copyWith(
-                                      letterSpacing: VerseTextStyleOptions
-                                          .defaultLetterSpacing,
-                                    ),
-                                  );
-                                },
-                                icon: const ExcludeSemantics(
-                                  child: Icon(Icons.restart_alt, size: 16),
-                                ),
-                                label: Text(
-                                  generator.getLocaleString(
-                                    lang,
-                                    "reset_letter_spacing_btn",
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        Row(
-                          children: [
-                            IconButton(
-                              constraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              tooltip: generator.getLocaleString(
-                                lang,
-                                "decrease_letter_spacing_tooltip",
-                              ),
-                              onPressed: textStyle.letterSpacing > 0.05
-                                  ? () {
-                                      HapticFeedback.selectionClick();
-                                      final double next = double.parse(
-                                        (textStyle.letterSpacing - 0.1)
-                                            .clamp(0.0, 2.0)
-                                            .toStringAsFixed(2),
-                                      );
-                                      _updateTextStyle(
-                                        textStyle.copyWith(letterSpacing: next),
-                                      );
-                                    }
-                                  : null,
-                              icon: const Icon(Icons.remove),
-                            ),
-                            Expanded(
-                              child: Slider(
-                                value: textStyle.letterSpacing.clamp(0.0, 2.0),
-                                min: 0.0,
-                                max: 2.0,
-                                divisions: 20,
-                                label: textStyle.letterSpacing.toStringAsFixed(
-                                  1,
-                                ),
-                                semanticFormatterCallback: (v) =>
-                                    "${generator.getLocaleString(lang, "letter_spacing_label")}: ${v.toStringAsFixed(1)}",
-                                onChanged: (v) {
-                                  _updateTextStyle(
-                                    textStyle.copyWith(
-                                      letterSpacing: double.parse(
-                                        v.toStringAsFixed(2),
+                        _ListenableSliceBuilder<VerseTextStyleOptions, double>(
+                          listenable: _textStyleNotifier,
+                          selector: (s) => s.letterSpacing,
+                          builder: (context, letterSpacing) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    Text(
+                                      "${generator.getLocaleString(lang, "letter_spacing_label")}: ${letterSpacing.toStringAsFixed(1)}",
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
-                                  );
-                                },
-                              ),
-                            ),
-                            IconButton(
-                              constraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              tooltip: generator.getLocaleString(
-                                lang,
-                                "increase_letter_spacing_tooltip",
-                              ),
-                              onPressed: textStyle.letterSpacing < 1.95
-                                  ? () {
-                                      HapticFeedback.selectionClick();
-                                      final double next = double.parse(
-                                        (textStyle.letterSpacing + 0.1)
-                                            .clamp(0.0, 2.0)
-                                            .toStringAsFixed(2),
-                                      );
-                                      _updateTextStyle(
-                                        textStyle.copyWith(letterSpacing: next),
-                                      );
-                                    }
-                                  : null,
-                              icon: const Icon(Icons.add),
-                            ),
-                          ],
+                                    if ((letterSpacing -
+                                                VerseTextStyleOptions
+                                                    .defaultLetterSpacing)
+                                            .abs() >
+                                        0.05)
+                                      TextButton.icon(
+                                        style: TextButton.styleFrom(
+                                          minimumSize: const Size(0, 48),
+                                        ),
+                                        onPressed: () {
+                                          HapticFeedback.selectionClick();
+                                          _updateTextStyle(
+                                            _textStyleNotifier.value.copyWith(
+                                              letterSpacing:
+                                                  VerseTextStyleOptions
+                                                      .defaultLetterSpacing,
+                                            ),
+                                          );
+                                        },
+                                        icon: const ExcludeSemantics(
+                                          child: Icon(
+                                            Icons.restart_alt,
+                                            size: 16,
+                                          ),
+                                        ),
+                                        label: Text(
+                                          generator.getLocaleString(
+                                            lang,
+                                            "reset_letter_spacing_btn",
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                Row(
+                                  children: [
+                                    IconButton(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 48,
+                                        minHeight: 48,
+                                      ),
+                                      tooltip: generator.getLocaleString(
+                                        lang,
+                                        "decrease_letter_spacing_tooltip",
+                                      ),
+                                      onPressed: letterSpacing > 0.05
+                                          ? () {
+                                              HapticFeedback.selectionClick();
+                                              final double next = double.parse(
+                                                (letterSpacing - 0.1)
+                                                    .clamp(0.0, 2.0)
+                                                    .toStringAsFixed(2),
+                                              );
+                                              _updateTextStyle(
+                                                _textStyleNotifier.value
+                                                    .copyWith(
+                                                      letterSpacing: next,
+                                                    ),
+                                              );
+                                            }
+                                          : null,
+                                      icon: const Icon(Icons.remove),
+                                    ),
+                                    Expanded(
+                                      child: Slider(
+                                        value: letterSpacing.clamp(0.0, 2.0),
+                                        min: 0.0,
+                                        max: 2.0,
+                                        divisions: 20,
+                                        label: letterSpacing.toStringAsFixed(1),
+                                        semanticFormatterCallback: (v) =>
+                                            "${generator.getLocaleString(lang, "letter_spacing_label")}: ${v.toStringAsFixed(1)}",
+                                        onChanged: (v) {
+                                          _updateTextStyle(
+                                            _textStyleNotifier.value.copyWith(
+                                              letterSpacing: double.parse(
+                                                v.toStringAsFixed(2),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                    IconButton(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 48,
+                                        minHeight: 48,
+                                      ),
+                                      tooltip: generator.getLocaleString(
+                                        lang,
+                                        "increase_letter_spacing_tooltip",
+                                      ),
+                                      onPressed: letterSpacing < 1.95
+                                          ? () {
+                                              HapticFeedback.selectionClick();
+                                              final double next = double.parse(
+                                                (letterSpacing + 0.1)
+                                                    .clamp(0.0, 2.0)
+                                                    .toStringAsFixed(2),
+                                              );
+                                              _updateTextStyle(
+                                                _textStyleNotifier.value
+                                                    .copyWith(
+                                                      letterSpacing: next,
+                                                    ),
+                                              );
+                                            }
+                                          : null,
+                                      icon: const Icon(Icons.add),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -5115,19 +5512,24 @@ class _MyHomePageState extends State<MyHomePage> {
             );
           },
         ),
-        const SizedBox(height: 12),
-        Semantics(
-          key: _contrastSectionKey,
-          header: true,
-          child: Text(
-            generator.getLocaleString(lang, "font_color_label"),
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         // ⚡ Bolt: Isolate preset chips (rebuilding only on preset match changes) and
         // static Suggest-Safe-Color button from 60Hz ColorPicker drag ticks.
-        Column(
+        ValueListenableBuilder<Color>(
+          valueListenable: _fontColorNotifier,
+          builder: (context, headerColor, child) {
+            return _buildCollapsibleCategory(
+              key: _contrastSectionKey,
+              title: generator.getLocaleString(lang, "font_color_label"),
+              currentValue: ColorAccessibility.describeColorName(
+                headerColor,
+                lang,
+              ),
+              icon: Icons.palette_outlined,
+              child: child!,
+            );
+          },
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ValueListenableBuilder<int?>(
@@ -5333,7 +5735,8 @@ class _MyHomePageState extends State<MyHomePage> {
             ),
           ],
         ),
-        _buildContrastWarningCard(lang, tabIndex: 2),
+        ),
+        _buildContrastWarningCard(lang, tabIndex: _tabStyle),
         const SizedBox(height: 12),
         ValueListenableBuilder<double>(
           valueListenable: _fontSizeNotifier,
@@ -5629,7 +6032,7 @@ class _MyHomePageState extends State<MyHomePage> {
                   animation: _previewListenable,
                   builder: (context, _) {
                     // ⚡ Bolt: Skip spoken-script regex & SelectableText layout on keystrokes when Audio tab is inactive
-                    if (_selectedTabIndex != 3) {
+                    if (_selectedTabIndex != _tabAudio) {
                       return const SizedBox.shrink();
                     }
                     final String verseText = verseController.text.trim();
@@ -5775,7 +6178,7 @@ class _MyHomePageState extends State<MyHomePage> {
         AnimatedBuilder(
           animation: _previewListenable,
           builder: (context, _) {
-            if (_selectedTabIndex != 3) {
+            if (_selectedTabIndex != _tabAudio) {
               return const SizedBox.shrink();
             }
             final String verseText = verseController.text.trim();
@@ -6124,8 +6527,8 @@ class _MyHomePageState extends State<MyHomePage> {
     return AnimatedBuilder(
       animation: _scorecardListenable,
       builder: (context, _) {
-        // ⚡ Bolt: Skip scorecard WCAG/CVD contrast checks & chip rebuilds when Audio/Text tab (3) is inactive
-        if (_selectedTabIndex != 3) {
+        // ⚡ Bolt: Skip scorecard WCAG/CVD contrast checks & chip rebuilds when Audio/Text tab is inactive
+        if (_selectedTabIndex != _tabAudio) {
           return const SizedBox.shrink();
         }
         final String verseText = verseController.text.trim();
@@ -6262,7 +6665,7 @@ class _MyHomePageState extends State<MyHomePage> {
                         ),
                         ok: contrastOk,
                         onFix: () => _jumpToFixTarget(
-                          tabIndex: 2,
+                          tabIndex: _tabStyle,
                           sectionKey: _contrastSectionKey,
                         ),
                       ),
@@ -6275,13 +6678,13 @@ class _MyHomePageState extends State<MyHomePage> {
                         onFix: () {
                           if (!hasVerse) {
                             _jumpToFixTarget(
-                              tabIndex: 0,
+                              tabIndex: _tabVerse,
                               focusNode: _verseFocusNode,
                             );
                             return;
                           }
                           _jumpToFixTarget(
-                            tabIndex: 3,
+                            tabIndex: _tabAudio,
                             focusNode: _imageDescriptionFocusNode,
                           );
                         },
@@ -6293,7 +6696,7 @@ class _MyHomePageState extends State<MyHomePage> {
                         ),
                         ok: typographyOk,
                         onFix: () => _jumpToFixTarget(
-                          tabIndex: 2,
+                          tabIndex: _tabStyle,
                           sectionKey: _typographySectionKey,
                         ),
                       ),
@@ -6304,7 +6707,7 @@ class _MyHomePageState extends State<MyHomePage> {
                         ),
                         ok: captionsOk,
                         onFix: () => _jumpToFixTarget(
-                          tabIndex: 0,
+                          tabIndex: _tabVerse,
                           focusNode: _verseFocusNode,
                         ),
                       ),
@@ -6343,11 +6746,19 @@ class _MyHomePageState extends State<MyHomePage> {
   }
 
   void _selectTab(int index) {
-    if (index < 0 || index >= _stepTabKeys.length || index == _selectedTabIndex) {
+    if (index < 0 || index >= _totalTabs || index == _selectedTabIndex) {
       return;
     }
-    setState(() => _selectedTabIndex = index);
-    if (_workspaceScrollController.hasClients) {
+    setState(() {
+      _selectedTabIndex = index;
+      if (index == _tabBible) {
+        _bibleTabVisited = true;
+      } else {
+        _creatorTabVisited = true;
+        _lastCreatorTabIndex = index;
+      }
+    });
+    if (index >= _tabVerse && _workspaceScrollController.hasClients) {
       if (MediaQuery.of(context).disableAnimations) {
         _workspaceScrollController.jumpTo(0);
       } else {
@@ -6360,14 +6771,63 @@ class _MyHomePageState extends State<MyHomePage> {
     }
   }
 
+  void _shareFromBibleReader({
+    required int bookNr,
+    required int chapter,
+    required List<int> verseNumbers,
+    required String formattedReference,
+    required String combinedText,
+  }) {
+    final String? bookName = getBookNameByNumber(bookNr, bibleLang);
+    setState(() {
+      if (bookName != null) {
+        selectedBook = bookName;
+      }
+      selectedChapter = chapter;
+      if (verseNumbers.isNotEmpty) {
+        selectedVerse = verseNumbers.first;
+        selectedEndVerse = verseNumbers.length > 1 ? verseNumbers.last : null;
+      }
+      verseController.text = combinedText;
+      referenceController.text = formattedReference;
+      _selectedTabIndex = _tabVerse;
+      _creatorTabVisited = true;
+      _lastCreatorTabIndex = _tabVerse;
+    });
+    final String uiLang = getLangKey();
+    unawaited(
+      generator
+          .generateTexts(
+            uiLang,
+            combinedText,
+            formattedReference,
+            customDescription: _activeImageDescription,
+          )
+          .then((Map<String, String> texts) {
+            if (!mounted) return;
+            setState(() {
+              altText = texts["altText"] ?? altText;
+              caption = texts["caption"] ?? caption;
+            });
+          }),
+    );
+    if (_workspaceScrollController.hasClients) {
+      _workspaceScrollController.jumpTo(0);
+    }
+  }
+
   Widget _buildStepProgressHeader(String lang) {
+    final int creatorStep = (_selectedTabIndex - _tabVerse).clamp(
+      0,
+      _stepTabKeys.length - 1,
+    );
     final String stepName = generator.getLocaleString(
       lang,
-      _stepTabKeys[_selectedTabIndex],
+      _stepTabKeys[creatorStep],
     );
     final String label = generator
         .getLocaleString(lang, "step_progress_label")
-        .replaceAll("{current}", "${_selectedTabIndex + 1}")
+        .replaceAll("{current}", "${creatorStep + 1}")
         .replaceAll("{total}", "${_stepTabKeys.length}")
         .replaceAll("{step}", stepName);
 
@@ -6379,7 +6839,7 @@ class _MyHomePageState extends State<MyHomePage> {
         children: [
           ExcludeSemantics(
             child: LinearProgressIndicator(
-              value: (_selectedTabIndex + 1) / _stepTabKeys.length,
+              value: (creatorStep + 1) / _stepTabKeys.length,
               minHeight: 4,
             ),
           ),
@@ -6426,7 +6886,7 @@ class _MyHomePageState extends State<MyHomePage> {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, 48),
               ),
-              onPressed: () => _selectTab(stepIndex - 1),
+              onPressed: () => _selectTab(_tabVerse + stepIndex - 1),
               icon: const ExcludeSemantics(
                 child: Icon(Icons.arrow_back, size: 18),
               ),
@@ -6437,7 +6897,7 @@ class _MyHomePageState extends State<MyHomePage> {
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 48),
               ),
-              onPressed: () => _selectTab(stepIndex + 1),
+              onPressed: () => _selectTab(_tabVerse + stepIndex + 1),
               icon: const ExcludeSemantics(
                 child: Icon(Icons.arrow_forward, size: 18),
               ),
@@ -6449,11 +6909,12 @@ class _MyHomePageState extends State<MyHomePage> {
     );
   }
 
-  Widget _buildBottomActionBar(String lang) {
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
+  Widget _buildBottomActionBar(
+    String lang, {
+    bool includeBottomSafeArea = true,
+  }) {
+    final Widget barContent = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surface,
           border: Border(
@@ -6637,35 +7098,176 @@ class _MyHomePageState extends State<MyHomePage> {
             ),
           ],
         ),
+      );
+    return includeBottomSafeArea
+        ? SafeArea(top: false, child: barContent)
+        : barContent;
+  }
+
+  Widget _buildCreatorStepSubTabs(String lang) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final List<({int index, IconData icon, IconData selectedIcon, String key})>
+    steps = [
+      (
+        index: _tabVerse,
+        icon: Icons.format_quote_outlined,
+        selectedIcon: Icons.format_quote,
+        key: "tab_verse",
+      ),
+      (
+        index: _tabBackground,
+        icon: Icons.wallpaper_outlined,
+        selectedIcon: Icons.wallpaper,
+        key: "tab_background",
+      ),
+      (
+        index: _tabStyle,
+        icon: Icons.text_fields_outlined,
+        selectedIcon: Icons.text_fields,
+        key: "tab_style",
+      ),
+      (
+        index: _tabAudio,
+        icon: Icons.record_voice_over_outlined,
+        selectedIcon: Icons.record_voice_over,
+        key: "tab_audio",
+      ),
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: colors.outlineVariant.withValues(alpha: 0.6),
+          ),
+        ),
+      ),
+      child: Row(
+        children: steps.map((step) {
+          final bool isActive = _selectedTabIndex == step.index;
+          final String label = generator.getLocaleString(lang, step.key);
+          return Expanded(
+            child: Semantics(
+              button: true,
+              selected: isActive,
+              label: label,
+              child: Tooltip(
+                message: label,
+                child: Material(
+                  color: isActive
+                      ? colors.secondaryContainer
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _selectTab(step.index),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 4,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ExcludeSemantics(
+                              child: Icon(
+                                isActive ? step.selectedIcon : step.icon,
+                                size: 20,
+                                color: isActive
+                                    ? colors.onSecondaryContainer
+                                    : colors.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            ExcludeSemantics(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: textTheme.labelSmall?.copyWith(
+                                  fontWeight: isActive
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: isActive
+                                      ? colors.onSecondaryContainer
+                                      : colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (isLoading) {
-      final String loadingLabel = generator.getLocaleString(
-        getLangKey(),
-        "loading_app_semantics",
-      );
-      return Scaffold(
-        body: Center(
-          child: Semantics(
-            liveRegion: true,
-            child: CircularProgressIndicator(
-              semanticsLabel: loadingLabel.isEmpty
-                  ? "Loading Inclusive Bible Generator"
-                  : loadingLabel,
-            ),
-          ),
-        ),
-      );
-    }
+  Widget _buildBibleReaderWorkspace(String lang) {
+    return BibleReaderTab(
+      generator: generator,
+      uiLang: lang,
+      bibleLang: bibleLang,
+      bibleVersionsMap: bibleVersionsMap,
+      selectedVersionName:
+          selectedBibleVersion != "-" ? selectedBibleVersion : null,
+      ttsService: ttsService,
+      ttsGender: gender,
+      ttsSpeedMultiplier: _ttsSpeedMultiplier,
+      colorBlindUiEnabled: _colorBlindUiEnabled,
+      sermonModeEnabled: _sermonModeEnabled,
+      onSermonModeChanged: _setSermonMode,
+      voiceInputAvailable: _voiceInputAvailable,
+      voiceVerseService: voiceVerseService,
+      geminiHandoffService: geminiHandoffService,
+      highlightService: widget.highlightService ?? const BibleHighlightService(),
+      offlineCache: widget.offlineBibleCache ?? const OfflineBibleCache(),
+      chapterFetcherOverride: widget.chapterFetcherOverride,
+      verseSearchOverride: widget.verseSearchOverride != null
+          ? ({
+              required String query,
+              required String versionId,
+              required String lang,
+            }) => widget.verseSearchOverride!(query, versionId, lang)
+          : null,
+      onBibleLanguageChanged: (String newCode) {
+        if (newCode != bibleLang) {
+          _switchBibleLanguage(newCode);
+        }
+      },
+      onBibleVersionChanged: (String newVersion) {
+        if (newVersion != selectedBibleVersion) {
+          setState(() => selectedBibleVersion = newVersion);
+          unawaited(_savePreferredBibleVersion(bibleLang, newVersion));
+        }
+      },
+      onTtsGenderChanged: (String newGender) {
+        if (newGender != gender) {
+          setState(() => gender = newGender);
+        }
+      },
+      onShareSelectedVerses: _shareFromBibleReader,
+    );
+  }
 
-    final String lang = getLangKey();
-    final double screenWidth = MediaQuery.sizeOf(context).width;
-    final double appBarTextScale = MediaQuery.textScalerOf(context).scale(1.0);
-    final bool showAppLangPrefix = screenWidth >= 480 && appBarTextScale <= 1.2;
+  Widget _buildCreatorWorkspace(BuildContext context, String lang) {
+    final int creatorTabIndex = (_selectedTabIndex - _tabVerse).clamp(
+      0,
+      _stepTabKeys.length - 1,
+    );
 
     Widget buildCanvasCard() {
       return VersePreviewCard(
@@ -6903,53 +7505,226 @@ class _MyHomePageState extends State<MyHomePage> {
       );
     }
 
-    final Widget tabNavigation = NavigationBar(
-      selectedIndex: _selectedTabIndex,
-      onDestinationSelected: _selectTab,
-      destinations: [
-        NavigationDestination(
-          icon: const Icon(Icons.menu_book_outlined),
-          selectedIcon: const Icon(Icons.menu_book),
-          label: generator.getLocaleString(lang, "tab_verse"),
+    final Widget creatorStepTabs = _buildCreatorStepSubTabs(lang);
+
+    final Widget tabbedWorkspace = IndexedStack(
+      index: creatorTabIndex,
+      children: [
+        ExcludeFocus(
+          excluding: _selectedTabIndex != _tabVerse,
+          child: _buildVerseTab(lang),
         ),
-        NavigationDestination(
-          icon: const Icon(Icons.wallpaper_outlined),
-          selectedIcon: const Icon(Icons.wallpaper),
-          label: generator.getLocaleString(lang, "tab_background"),
+        ExcludeFocus(
+          excluding: _selectedTabIndex != _tabBackground,
+          child: _buildBackgroundTab(lang),
         ),
-        NavigationDestination(
-          icon: const Icon(Icons.text_fields_outlined),
-          selectedIcon: const Icon(Icons.text_fields),
-          label: generator.getLocaleString(lang, "tab_style"),
+        ExcludeFocus(
+          excluding: _selectedTabIndex != _tabStyle,
+          child: _buildStyleTab(lang),
         ),
-        NavigationDestination(
-          icon: const Icon(Icons.record_voice_over_outlined),
-          selectedIcon: const Icon(Icons.record_voice_over),
-          label: generator.getLocaleString(lang, "tab_audio"),
+        ExcludeFocus(
+          excluding: _selectedTabIndex != _tabAudio,
+          child: _buildAudioAndTextTab(lang),
         ),
       ],
     );
 
-    final Widget tabbedWorkspace = IndexedStack(
-      index: _selectedTabIndex,
-      children: [
-        ExcludeFocus(excluding: _selectedTabIndex != 0, child: _buildVerseTab(lang)),
-        ExcludeFocus(excluding: _selectedTabIndex != 1, child: _buildBackgroundTab(lang)),
-        ExcludeFocus(excluding: _selectedTabIndex != 2, child: _buildStyleTab(lang)),
-        ExcludeFocus(excluding: _selectedTabIndex != 3, child: _buildAudioAndTextTab(lang)),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bool useSideBySide =
+            constraints.maxWidth > 800 ||
+            (constraints.maxWidth > constraints.maxHeight &&
+                constraints.maxHeight < 520);
+        if (useSideBySide) {
+          final Widget leftPane = constraints.maxHeight < 280
+              ? SingleChildScrollView(
+                  controller: _workspaceScrollController,
+                  child: Column(
+                    children: [
+                      creatorStepTabs,
+                      _buildStepProgressHeader(lang),
+                      Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: tabbedWorkspace,
+                      ),
+                    ],
+                  ),
+                )
+              : Column(
+                  children: [
+                    creatorStepTabs,
+                    _buildStepProgressHeader(lang),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        controller: _workspaceScrollController,
+                        padding: const EdgeInsets.all(16.0),
+                        child: tabbedWorkspace,
+                      ),
+                    ),
+                  ],
+                );
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 5, child: leftPane),
+              Expanded(
+                flex: 5,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: buildExpandedPreview(allowCollapse: false),
+                        ),
+                        if (constraints.maxHeight >= 280)
+                          buildSidePaneTelemetryBar(),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        } else {
+          final bool keyboardOpen =
+              MediaQuery.viewInsetsOf(context).bottom > 80;
+          final bool showCollapsed =
+              _manualPreviewCollapsed ?? (_isScrolledCollapsed || keyboardOpen);
+          final Duration collapseAnimDuration =
+              MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180);
+          return Column(
+            children: [
+              // Pinned Live Preview at the Top (auto-collapses on drag scroll or keyboard open)
+              AnimatedSize(
+                duration: collapseAnimDuration,
+                curve: Curves.easeOutCubic,
+                child: Container(
+                  width: double.infinity,
+                  constraints: BoxConstraints(
+                    maxHeight: showCollapsed
+                        ? 60.0
+                        : (constraints.maxHeight * 0.34).clamp(130.0, 270.0),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12.0,
+                    vertical: 6.0,
+                  ),
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.surfaceContainerHighest.withAlpha(80),
+                  child: Center(
+                    child: showCollapsed
+                        ? buildCollapsedPreviewBar()
+                        : buildExpandedPreview(allowCollapse: true),
+                  ),
+                ),
+              ),
+              creatorStepTabs,
+              _buildStepProgressHeader(lang),
+              Expanded(
+                child: NotificationListener<ScrollUpdateNotification>(
+                  onNotification: (ScrollUpdateNotification n) {
+                    if (n.dragDetails != null) {
+                      if (n.metrics.pixels > 28 && !_isScrolledCollapsed) {
+                        setState(() {
+                          _isScrolledCollapsed = true;
+                          _manualPreviewCollapsed = null;
+                        });
+                      } else if (n.metrics.pixels <= 8 &&
+                          _isScrolledCollapsed) {
+                        setState(() {
+                          _isScrolledCollapsed = false;
+                          _manualPreviewCollapsed = null;
+                        });
+                      }
+                    }
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    controller: _workspaceScrollController,
+                    padding: const EdgeInsets.all(14.0),
+                    child: tabbedWorkspace,
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (isLoading) {
+      final String loadingLabel = generator.getLocaleString(
+        getLangKey(),
+        "loading_app_semantics",
+      );
+      return Scaffold(
+        body: Center(
+          child: Semantics(
+            liveRegion: true,
+            child: CircularProgressIndicator(
+              semanticsLabel: loadingLabel.isEmpty
+                  ? "Loading Inclusive Bible"
+                  : loadingLabel,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final String lang = getLangKey();
+    final bool isBibleTab = _selectedTabIndex == _tabBible;
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final double appBarTextScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final bool compactAppBar =
+        screenWidth < 360 ||
+        MediaQuery.textScalerOf(context).scale(14.0) > 20.0;
+    final bool showAppLangPrefix =
+        !compactAppBar && screenWidth >= 480 && appBarTextScale <= 1.2;
+
+    final Widget primaryBottomNavigation = NavigationBar(
+      height: 64,
+      selectedIndex: isBibleTab ? 0 : 1,
+      onDestinationSelected: (int destIndex) {
+        if (destIndex == 0) {
+          _selectTab(_tabBible);
+        } else {
+          _selectTab(_lastCreatorTabIndex);
+        }
+      },
+      destinations: [
+        NavigationDestination(
+          icon: const Icon(Icons.menu_book_outlined),
+          selectedIcon: const Icon(Icons.menu_book),
+          label: generator.getLocaleString(lang, "tab_bible"),
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.share_outlined),
+          selectedIcon: const Icon(Icons.share),
+          label: generator.getLocaleString(lang, "tab_share"),
+        ),
       ],
     );
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.digit1, meta: true): () =>
-            _selectTab(0),
+            _selectTab(_tabBible),
         const SingleActivator(LogicalKeyboardKey.digit2, meta: true): () =>
-            _selectTab(1),
+            _selectTab(_tabVerse),
         const SingleActivator(LogicalKeyboardKey.digit3, meta: true): () =>
-            _selectTab(2),
+            _selectTab(_tabBackground),
         const SingleActivator(LogicalKeyboardKey.digit4, meta: true): () =>
-            _selectTab(3),
+            _selectTab(_tabStyle),
+        const SingleActivator(LogicalKeyboardKey.digit5, meta: true): () =>
+            _selectTab(_tabAudio),
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
           if (!isFetching) {
             _showVerseSearchDialog();
@@ -6975,24 +7750,101 @@ class _MyHomePageState extends State<MyHomePage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          titleSpacing: 12,
-          title: Text(
-            generator.getLocaleString(lang, "title"),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              height: 1.15,
+          titleSpacing: compactAppBar ? 8 : 12,
+          title: Semantics(
+            header: true,
+            label: generator.getLocaleString(lang, "title"),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!compactAppBar) ...[
+                  ExcludeSemantics(
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.auto_stories_rounded,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                ],
+                Flexible(
+                  child: ExcludeSemantics(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'INCLUSIVE',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                fontFamily: 'AtkinsonHyperlegible',
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: Theme.of(context).colorScheme.primary,
+                                letterSpacing: 1.4,
+                                height: 1.0,
+                              ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          'Bible',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                fontFamily: 'Lora',
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: Theme.of(context).colorScheme.onSurface,
+                                letterSpacing: -0.2,
+                                height: 1.05,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           actions: [
-            IconButton(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              icon: const Icon(Icons.info_outline),
-              tooltip: generator.getLocaleString(lang, "about_tooltip"),
-              onPressed: _showAboutDialog,
-            ),
+            if (!compactAppBar)
+              IconButton(
+                key: const Key('sermon_mode_button'),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                style: _sermonModeEnabled
+                    ? IconButton.styleFrom(
+                        backgroundColor: Theme.of(
+                          context,
+                        ).colorScheme.primaryContainer,
+                        foregroundColor: Theme.of(
+                          context,
+                        ).colorScheme.onPrimaryContainer,
+                      )
+                    : null,
+                icon: Icon(
+                  _sermonModeEnabled
+                      ? Icons.volume_off_rounded
+                      : Icons.church_outlined,
+                ),
+                tooltip: generator.getLocaleString(
+                  lang,
+                  _sermonModeEnabled
+                      ? "sermon_mode_on_tooltip"
+                      : "sermon_mode_off_tooltip",
+                ),
+                onPressed: () => _setSermonMode(!_sermonModeEnabled),
+              ),
             IconButton(
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               icon: const Icon(Icons.auto_awesome),
@@ -7003,16 +7855,16 @@ class _MyHomePageState extends State<MyHomePage> {
               onPressed: _showAdvancedFeaturesDialog,
             ),
             Padding(
-              padding: const EdgeInsets.only(right: 8.0),
+              padding: const EdgeInsets.only(right: 6.0),
               child: Semantics(
                 label:
                     "${generator.getLocaleString(lang, "app_language_label")}: $currentLang",
                 child: Container(
                   constraints: const BoxConstraints(
                     minHeight: 48,
-                    minWidth: 76,
+                    minWidth: 52,
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                  padding: const EdgeInsets.symmetric(horizontal: 6.0),
                   decoration: BoxDecoration(
                     color: Theme.of(
                       context,
@@ -7025,14 +7877,16 @@ class _MyHomePageState extends State<MyHomePage> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      ExcludeSemantics(
-                        child: Icon(
-                          Icons.translate,
-                          size: 16,
-                          color: Theme.of(context).colorScheme.primary,
+                      if (!compactAppBar) ...[
+                        ExcludeSemantics(
+                          child: Icon(
+                            Icons.translate,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
+                        const SizedBox(width: 4),
+                      ],
                       if (showAppLangPrefix)
                         ExcludeSemantics(
                           child: Text(
@@ -7056,7 +7910,10 @@ class _MyHomePageState extends State<MyHomePage> {
                                   (String value) => Align(
                                     alignment: Alignment.centerLeft,
                                     child: Text(
-                                      _shortLanguageCode(value),
+                                      screenWidth < 360 &&
+                                              value.startsWith("Português")
+                                          ? "PT"
+                                          : _shortLanguageCode(value),
                                       style: Theme.of(context)
                                           .textTheme
                                           .labelMedium
@@ -7108,144 +7965,94 @@ class _MyHomePageState extends State<MyHomePage> {
             ),
           ],
         ),
-        bottomNavigationBar: _buildBottomActionBar(lang),
+        bottomNavigationBar: isBibleTab
+            ? primaryBottomNavigation
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildBottomActionBar(lang, includeBottomSafeArea: false),
+                  primaryBottomNavigation,
+                ],
+              ),
         body: FocusTraversalGroup(
           policy: ReadingOrderTraversalPolicy(),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final bool useSideBySide =
-                  constraints.maxWidth > 800 ||
-                  (constraints.maxWidth > constraints.maxHeight &&
-                      constraints.maxHeight < 520);
-              if (useSideBySide) {
-                final Widget leftPane = constraints.maxHeight < 280
-                    ? SingleChildScrollView(
-                        controller: _workspaceScrollController,
-                        child: Column(
-                          children: [
-                            tabNavigation,
-                            _buildStepProgressHeader(lang),
-                            Padding(
-                              padding: const EdgeInsets.all(16.0),
-                              child: tabbedWorkspace,
-                            ),
-                          ],
-                        ),
-                      )
-                    : Column(
-                        children: [
-                          tabNavigation,
-                          _buildStepProgressHeader(lang),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              controller: _workspaceScrollController,
-                              padding: const EdgeInsets.all(16.0),
-                              child: tabbedWorkspace,
-                            ),
-                          ),
-                        ],
-                      );
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 5, child: leftPane),
-                    Expanded(
-                      flex: 5,
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16.0),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: buildExpandedPreview(
-                                  allowCollapse: false,
-                                ),
-                              ),
-                              buildSidePaneTelemetryBar(),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              } else {
-                final bool keyboardOpen =
-                    MediaQuery.viewInsetsOf(context).bottom > 80;
-                final bool showCollapsed =
-                    _manualPreviewCollapsed ??
-                    (_isScrolledCollapsed || keyboardOpen);
-                final Duration collapseAnimDuration =
-                    MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 180);
-                return Column(
-                  children: [
-                    // Pinned Live Preview at the Top (auto-collapses on drag scroll or keyboard open)
-                    AnimatedSize(
-                      duration: collapseAnimDuration,
-                      curve: Curves.easeOutCubic,
-                      child: Container(
-                        width: double.infinity,
-                        constraints: BoxConstraints(
-                          maxHeight: showCollapsed
-                              ? 60.0
-                              : (constraints.maxHeight * 0.34).clamp(
-                                  130.0,
-                                  270.0,
-                                ),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12.0,
-                          vertical: 6.0,
-                        ),
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerHighest.withAlpha(80),
-                        child: Center(
-                          child: showCollapsed
-                              ? buildCollapsedPreviewBar()
-                              : buildExpandedPreview(allowCollapse: true),
-                        ),
-                      ),
-                    ),
-                    tabNavigation,
-                    _buildStepProgressHeader(lang),
-                    Expanded(
-                      child: NotificationListener<ScrollUpdateNotification>(
-                        onNotification: (ScrollUpdateNotification n) {
-                          if (n.dragDetails != null) {
-                            if (n.metrics.pixels > 28 &&
-                                !_isScrolledCollapsed) {
-                              setState(() {
-                                _isScrolledCollapsed = true;
-                                _manualPreviewCollapsed = null;
-                              });
-                            } else if (n.metrics.pixels <= 8 &&
-                                _isScrolledCollapsed) {
-                              setState(() {
-                                _isScrolledCollapsed = false;
-                                _manualPreviewCollapsed = null;
-                              });
-                            }
-                          }
-                          return false;
-                        },
-                        child: SingleChildScrollView(
-                          controller: _workspaceScrollController,
-                          padding: const EdgeInsets.all(14.0),
-                          child: tabbedWorkspace,
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              }
-            },
+          child: IndexedStack(
+            index: isBibleTab ? 0 : 1,
+            children: [
+              ExcludeFocus(
+                excluding: !isBibleTab,
+                child: _bibleTabVisited
+                    ? _buildBibleReaderWorkspace(lang)
+                    : const SizedBox.shrink(),
+              ),
+              ExcludeFocus(
+                excluding: isBibleTab,
+                child: _creatorTabVisited
+                    ? _buildCreatorWorkspace(context, lang)
+                    : const SizedBox.shrink(),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+/// Rebuilds its subtree only when [selector] produces a distinct value from
+/// [listenable], isolating high-frequency ValueNotifier updates to affected controls.
+class _ListenableSliceBuilder<S, T> extends StatefulWidget {
+  final ValueListenable<S> listenable;
+  final T Function(S value) selector;
+  final Widget Function(BuildContext context, T slice) builder;
+
+  const _ListenableSliceBuilder({
+    required this.listenable,
+    required this.selector,
+    required this.builder,
+  });
+
+  @override
+  State<_ListenableSliceBuilder<S, T>> createState() =>
+      _ListenableSliceBuilderState<S, T>();
+}
+
+class _ListenableSliceBuilderState<S, T>
+    extends State<_ListenableSliceBuilder<S, T>> {
+  late T _slice;
+
+  @override
+  void initState() {
+    super.initState();
+    _slice = widget.selector(widget.listenable.value);
+    widget.listenable.addListener(_onValueChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ListenableSliceBuilder<S, T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_onValueChanged);
+      widget.listenable.addListener(_onValueChanged);
+    }
+    _slice = widget.selector(widget.listenable.value);
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_onValueChanged);
+    super.dispose();
+  }
+
+  void _onValueChanged() {
+    final T next = widget.selector(widget.listenable.value);
+    if (next != _slice) {
+      setState(() {
+        _slice = next;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _slice);
 }

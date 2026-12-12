@@ -177,7 +177,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
 
       await tester.runAsync(() async {
-        await tester.pumpWidget(const MyApp());
+        await tester.pumpWidget(const MyApp(initialTabIndex: 1));
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pumpAndSettle();
@@ -188,6 +188,25 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Style'));
+      await tester.pumpAndSettle();
+
+      // Verify categories are tucked/collapsed by default and expand on tap
+      expect(find.byKey(const Key('style_category_aspect_ratio')), findsOneWidget);
+      expect(find.textContaining('9:16'), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('style_category_aspect_ratio')));
+      await tester.tap(find.byKey(const Key('style_category_aspect_ratio')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('9:16'), findsOneWidget);
+
+      // Expand Typography -> Font Style
+      final typographyTile = find.text('Typography');
+      await tester.ensureVisible(typographyTile);
+      await tester.tap(typographyTile);
+      await tester.pumpAndSettle();
+
+      final fontStyleTile = find.byKey(const Key('style_category_font_style'));
+      await tester.ensureVisible(fontStyleTile);
+      await tester.tap(fontStyleTile);
       await tester.pumpAndSettle();
 
       final italicChip = find.text('Italic');
@@ -205,19 +224,37 @@ void main() {
       await tester.tap(rightAlign);
       await tester.pumpAndSettle();
 
+      // Expand Font Type
+      final fontTypeTile = find.byKey(const Key('style_category_font_type'));
+      await tester.ensureVisible(fontTypeTile);
+      await tester.tap(fontTypeTile);
+      await tester.pumpAndSettle();
+
+      final loraChip = find.text('Lora');
+      await tester.ensureVisible(loraChip);
+      await tester.tap(loraChip);
+      await tester.pumpAndSettle();
+
+      // Expand Text Shadow
+      final shadowTile = find.byKey(const Key('style_category_text_shadow'));
+      await tester.ensureVisible(shadowTile);
+      await tester.tap(shadowTile);
+      await tester.pumpAndSettle();
+
       final strongShadow = find.text('Strong');
       await tester.ensureVisible(strongShadow);
       await tester.tap(strongShadow);
       await tester.pumpAndSettle();
 
+      // Expand Text Backdrop
+      final backdropTile = find.byKey(const Key('style_category_text_backdrop'));
+      await tester.ensureVisible(backdropTile);
+      await tester.tap(backdropTile);
+      await tester.pumpAndSettle();
+
       final frostedChip = find.text('Frosted Card');
       await tester.ensureVisible(frostedChip);
       await tester.tap(frostedChip);
-      await tester.pumpAndSettle();
-
-      final montserratChip = find.text('Montserrat');
-      await tester.ensureVisible(montserratChip);
-      await tester.tap(montserratChip);
       await tester.pumpAndSettle();
 
       final Text previewVerse = tester.widget<Text>(
@@ -226,7 +263,7 @@ void main() {
           matching: find.text('The Lord is my shepherd.'),
         ),
       );
-      expect(previewVerse.style?.fontFamily, equals('Montserrat'));
+      expect(previewVerse.style?.fontFamily, equals('Lora'));
       expect(previewVerse.style?.fontWeight, equals(FontWeight.w400));
       expect(previewVerse.style?.fontStyle, equals(FontStyle.italic));
       expect(previewVerse.textAlign, equals(TextAlign.right));
@@ -248,7 +285,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
 
       await tester.runAsync(() async {
-        await tester.pumpWidget(const MyApp());
+        await tester.pumpWidget(const MyApp(initialTabIndex: 1));
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pumpAndSettle();
@@ -261,7 +298,12 @@ void main() {
       await tester.tap(find.text('Style'));
       await tester.pumpAndSettle();
 
-      final presetChip = find.text('Frosted Devotional');
+      final typographyTile = find.text('Typography');
+      await tester.ensureVisible(typographyTile);
+      await tester.tap(typographyTile);
+      await tester.pumpAndSettle();
+
+      final presetChip = find.text('Classic Editorial');
       await tester.ensureVisible(presetChip);
       await tester.tap(presetChip);
       await tester.pumpAndSettle();
@@ -272,9 +314,9 @@ void main() {
           matching: find.text('The Lord is my shepherd.'),
         ),
       );
-      expect(previewVerse().style?.fontFamily, equals('Lora'));
-      expect(previewVerse().style?.fontStyle, equals(FontStyle.italic));
-      expect(previewVerse().style?.height, equals(1.40));
+      expect(previewVerse().style?.fontFamily, equals('PlayfairDisplay'));
+      expect(previewVerse().style?.fontWeight, equals(FontWeight.bold));
+      expect(previewVerse().style?.height, equals(1.30));
       final resetBtn = find.text('Reset Style');
       expect(resetBtn, findsOneWidget);
       await tester.ensureVisible(resetBtn);
@@ -295,7 +337,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
 
       await tester.runAsync(() async {
-        await tester.pumpWidget(const MyApp());
+        await tester.pumpWidget(const MyApp(initialTabIndex: 1));
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pumpAndSettle();
@@ -314,20 +356,19 @@ void main() {
       expect(find.text('Typography'), findsOneWidget);
       expect(find.text('Readability & Contrast'), findsOneWidget);
 
-      // Select Script font on long verse -> legibility tip appears
-      final scriptChip = find.text('Script');
-      await tester.ensureVisible(scriptChip);
-      await tester.tap(scriptChip);
+      // Expand Typography -> Font Type, then select Lora font on long verse
+      await tester.ensureVisible(find.text('Typography'));
+      await tester.tap(find.text('Typography'));
+      await tester.pumpAndSettle();
+      final fontTypeTile = find.byKey(const Key('style_category_font_type'));
+      await tester.ensureVisible(fontTypeTile);
+      await tester.tap(fontTypeTile);
       await tester.pumpAndSettle();
 
-      final useLoraBtn = find.text('Use Lora');
-      await tester.ensureVisible(useLoraBtn);
-      expect(useLoraBtn, findsOneWidget);
-
-      // Tap 1-tap fix -> switches to Lora and dismisses tip
-      await tester.tap(useLoraBtn);
+      final loraChip = find.text('Lora');
+      await tester.ensureVisible(loraChip);
+      await tester.tap(loraChip);
       await tester.pumpAndSettle();
-      expect(find.text('Use Lora'), findsNothing);
 
       Text previewVerse() => tester.widget<Text>(
         find.descendant(
@@ -372,7 +413,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
 
       await tester.runAsync(() async {
-        await tester.pumpWidget(const MyApp());
+        await tester.pumpWidget(const MyApp(initialTabIndex: 1));
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pumpAndSettle();
@@ -395,8 +436,13 @@ void main() {
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
 
-      // Navigate to Style tab and select Dyslexia-Friendly preset
+      // Navigate to Style tab, expand Typography, and select Dyslexia-Friendly preset
       await tester.tap(find.text('Style'));
+      await tester.pumpAndSettle();
+
+      final typographyTile = find.text('Typography');
+      await tester.ensureVisible(typographyTile);
+      await tester.tap(typographyTile);
       await tester.pumpAndSettle();
 
       final dyslexiaChip = find.text('Dyslexia-Friendly');

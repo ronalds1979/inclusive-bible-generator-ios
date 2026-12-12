@@ -248,6 +248,7 @@ void main() {
         await tester.runAsync(() async {
           await tester.pumpWidget(
             MyApp(
+              initialTabIndex: 1,
               geminiNanoService: const _FakeGeminiNanoService(
                 availability: GeminiNanoAvailability.unavailable,
               ),
@@ -306,6 +307,7 @@ void main() {
         await tester.runAsync(() async {
           await tester.pumpWidget(
             const MyApp(
+              initialTabIndex: 1,
               geminiNanoService: _FakeGeminiNanoService(
                 availability: GeminiNanoAvailability.available,
                 descriptionResult: GeminiNanoDescriptionResult(
@@ -368,6 +370,7 @@ void main() {
         await tester.runAsync(() async {
           await tester.pumpWidget(
             MyApp(
+              initialTabIndex: 1,
               geminiNanoService: _FakeGeminiNanoService(
                 availability: GeminiNanoAvailability.available,
                 descriptionResult: const GeminiNanoDescriptionResult(
@@ -424,6 +427,7 @@ void main() {
         await tester.runAsync(() async {
           await tester.pumpWidget(
             MyApp(
+              initialTabIndex: 1,
               geminiNanoService: _FakeGeminiNanoService(
                 availability: GeminiNanoAvailability.available,
                 descriptionResult: const GeminiNanoDescriptionResult(

@@ -367,7 +367,8 @@ class ContrastSampler {
 
   Future<BackgroundLuminanceProfile?> sampleFile(String path) async {
     try {
-      // 🛡️ Sentinel: Reject symlinks and non-regular files via followLinks: false before reading image bytes
+      // 🛡️ Sentinel: Reject symlinks in lineage and non-regular files via followLinks: false before reading image bytes
+      if (await hasSymbolicLinkInLineage(path)) return null;
       final FileSystemEntityType entityType = await FileSystemEntity.type(
         path,
         followLinks: false,
