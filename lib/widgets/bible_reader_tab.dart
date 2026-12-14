@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -142,6 +143,9 @@ class BibleReaderTabState extends State<BibleReaderTab> {
   final ScrollController _scrollController = ScrollController();
   final Map<int, GlobalKey> _verseKeys = <int, GlobalKey>{};
   final Map<int, String> _verseHighlightKeys = <int, String>{};
+  // ⚡ Bolt: Scope verse selection, highlight, and TTS-tick rebuilds to affected
+  // verse tiles and action bars instead of calling setState on the whole tab.
+  final ValueNotifier<int> _verseUiRevision = ValueNotifier<int>(0);
 
   @override
   void initState() {
@@ -174,6 +178,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
       unawaited(widget.ttsService.stop());
     }
     _scrollController.dispose();
+    _verseUiRevision.dispose();
     super.dispose();
   }
 
@@ -470,14 +475,13 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     if (!widget.sermonModeEnabled) {
       HapticFeedback.selectionClick();
     }
-    setState(() {
-      _focusedVerse = verseNum;
-      if (_selectedVerses.contains(verseNum)) {
-        _selectedVerses.remove(verseNum);
-      } else {
-        _selectedVerses.add(verseNum);
-      }
-    });
+    _focusedVerse = verseNum;
+    if (_selectedVerses.contains(verseNum)) {
+      _selectedVerses.remove(verseNum);
+    } else {
+      _selectedVerses.add(verseNum);
+    }
+    _verseUiRevision.value++;
     if (_selectedVerses.isEmpty) {
       _announceToScreenReader(_t('bible_selection_cleared_announced'));
     } else {
@@ -490,7 +494,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
 
   void _clearSelection() {
     if (_selectedVerses.isEmpty) return;
-    setState(() => _selectedVerses.clear());
+    _selectedVerses.clear();
+    _verseUiRevision.value++;
     _announceToScreenReader(_t('bible_selection_cleared_announced'));
   }
 
@@ -501,7 +506,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     final int nextIdx =
         (currentIdx < 0 ? 0 : currentIdx + delta).clamp(0, _sortedVerseNums.length - 1);
     final int nextVerse = _sortedVerseNums[nextIdx];
-    setState(() => _focusedVerse = nextVerse);
+    _focusedVerse = nextVerse;
+    _verseUiRevision.value++;
     _scrollToVerse(nextVerse);
   }
 
@@ -524,9 +530,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
         next[key] = color;
       }
     }
-    setState(() {
-      _highlights = next;
-    });
+    _highlights = next;
+    _verseUiRevision.value++;
     unawaited(widget.highlightService.saveHighlights(next));
   }
 
@@ -572,7 +577,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
       HapticFeedback.lightImpact();
     }
     Clipboard.setData(ClipboardData(text: formatted));
-    setState(() => _selectedVerses.clear());
+    _selectedVerses.clear();
+    _verseUiRevision.value++;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(_t('bible_copied_msg'))),
@@ -585,7 +591,8 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     final List<int> sorted = _selectedVerses.toList()..sort();
     final String ref = _formatVerseSelectionReference(sorted);
     final String body = _combineSelectedVerseText(sorted);
-    setState(() => _selectedVerses.clear());
+    _selectedVerses.clear();
+    _verseUiRevision.value++;
     widget.onShareSelectedVerses(
       bookNr: _bookNr,
       chapter: _chapter,
@@ -788,10 +795,9 @@ class BibleReaderTabState extends State<BibleReaderTab> {
       final String? text = _verses[vNum];
       if (text == null || text.trim().isEmpty) continue;
 
-      setState(() {
-        _playingVerse = vNum;
-        _focusedVerse = vNum;
-      });
+      _playingVerse = vNum;
+      _focusedVerse = vNum;
+      _verseUiRevision.value++;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && session == _audioSessionId) {
           _scrollToVerse(vNum, isAutoScroll: true);
@@ -2600,7 +2606,6 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     );
     final double verseFontSize = _typography.effectiveFontSize;
     final double verseNumFontSize = (verseFontSize * 0.72).clamp(11.0, 20.0);
-    final int? rulerFocusVerse = _playingVerse ?? _focusedVerse;
 
     // ⚡ Bolt: Hoist invariant verse styles, decorations, animations flag, and locale strings
     // outside ListView.builder's itemBuilder to avoid per-tile allocations on every selection or TTS tick.
@@ -2761,14 +2766,6 @@ class BibleReaderTabState extends State<BibleReaderTab> {
 
             final int vNum = sortedVerseNums[index - 1];
             final String text = _verses[vNum] ?? '';
-            final bool isSelected = _selectedVerses.contains(vNum);
-            final bool isPlaying =
-                (_isPlayingAudio || _isAudioPaused) && _playingVerse == vNum;
-            final bool isRulerActive =
-                !readingRulerEnabled ||
-                rulerFocusVerse == null ||
-                rulerFocusVerse == vNum ||
-                isSelected;
             final String hKey =
                 _verseHighlightKeys[vNum] ??
                 BibleHighlightService.makeKey(
@@ -2776,125 +2773,152 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                   chapter: _chapter,
                   verse: vNum,
                 );
-            final BibleHighlightColor? highlight = _highlights[hKey];
 
-            Color? tileBg;
-            if (highlight != null) {
-              tileBg = highlight.tintForBrightness(effectiveBrightness);
-            } else if (isPlaying) {
-              tileBg = playingTileBg;
-            } else if (isSelected) {
-              tileBg = selectedTileBg;
-            }
+            return _BibleVerseTileHost(
+              key: ValueKey<int>(vNum),
+              revision: _verseUiRevision,
+              readSlice: () {
+                final int? focusV = _playingVerse ?? _focusedVerse;
+                final bool isSelected = _selectedVerses.contains(vNum);
+                final bool isPlaying =
+                    (_isPlayingAudio || _isAudioPaused) && _playingVerse == vNum;
+                final bool isRulerActive =
+                    !readingRulerEnabled ||
+                    focusV == null ||
+                    focusV == vNum ||
+                    isSelected;
+                return (
+                  isSelected: isSelected,
+                  isPlaying: isPlaying,
+                  isRulerActive: isRulerActive,
+                  highlight: _highlights[hKey],
+                );
+              },
+              builder: (BuildContext _, _VerseTileSlice slice) {
+                final bool isSelected = slice.isSelected;
+                final bool isPlaying = slice.isPlaying;
+                final bool isRulerActive = slice.isRulerActive;
+                final BibleHighlightColor? highlight = slice.highlight;
 
-            final String versePrefixLabel = verseSemanticsTemplate.replaceAll(
-              '{num}',
-              '$vNum',
-            );
-            final String semanticLabel;
-            if (highlight == null && !isSelected) {
-              semanticLabel = '$versePrefixLabel, $text';
-            } else {
-              final List<String> semanticsParts = <String>[
-                versePrefixLabel,
-                if (highlight != null) _t(highlight.localeKey),
-                if (isSelected) selectedSemanticsLabel,
-                text,
-              ];
-              semanticLabel = semanticsParts.join(', ');
-            }
+                Color? tileBg;
+                if (highlight != null) {
+                  tileBg = highlight.tintForBrightness(effectiveBrightness);
+                } else if (isPlaying) {
+                  tileBg = playingTileBg;
+                } else if (isSelected) {
+                  tileBg = selectedTileBg;
+                }
 
-            final BoxDecoration? tileDecoration = isPlaying
-                ? playingDecoration
-                : (isSelected
-                      ? selectedDecoration
-                      : (highlight != null
-                            ? BoxDecoration(
-                                borderRadius: verseTileRadius,
-                                border: Border(
-                                  left: BorderSide(
-                                    color: highlight.accentColor,
-                                    width: 3,
-                                  ),
-                                ),
-                              )
-                            : null));
+                final String versePrefixLabel = verseSemanticsTemplate.replaceAll(
+                  '{num}',
+                  '$vNum',
+                );
+                final String semanticLabel;
+                if (highlight == null && !isSelected) {
+                  semanticLabel = '$versePrefixLabel, $text';
+                } else {
+                  final List<String> semanticsParts = <String>[
+                    versePrefixLabel,
+                    if (highlight != null) _t(highlight.localeKey),
+                    if (isSelected) selectedSemanticsLabel,
+                    text,
+                  ];
+                  semanticLabel = semanticsParts.join(', ');
+                }
 
-            final Widget verseTile = Padding(
-              key: readingRulerEnabled ? null : _verseKeys[vNum],
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Semantics(
-                button: true,
-                selected: isSelected,
-                label: semanticLabel,
-                child: Material(
-                  color: tileBg ?? Colors.transparent,
-                  borderRadius: verseTileRadius,
-                  child: InkWell(
-                    key: Key('bible_verse_$vNum'),
-                    borderRadius: verseTileRadius,
-                    onTap: () => _toggleVerseSelection(vNum),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        decoration: tileDecoration,
-                        child: ExcludeSemantics(
-                          child: Text.rich(
-                            textAlign: TextAlign.left,
-                            TextSpan(
-                              children: [
-                                if (highlight != null)
-                                  WidgetSpan(
-                                    alignment: PlaceholderAlignment.middle,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(right: 4),
-                                      child: Icon(
-                                        highlight.symbol,
-                                        key: Key(
-                                          'bible_verse_${vNum}_highlight_symbol',
-                                        ),
-                                        size: verseNumFontSize + 1,
+                final BoxDecoration? tileDecoration = isPlaying
+                    ? playingDecoration
+                    : (isSelected
+                          ? selectedDecoration
+                          : (highlight != null
+                                ? BoxDecoration(
+                                    borderRadius: verseTileRadius,
+                                    border: Border(
+                                      left: BorderSide(
                                         color: highlight.accentColor,
+                                        width: 3,
                                       ),
                                     ),
-                                  ),
+                                  )
+                                : null));
+
+                final Widget verseTile = Padding(
+                  key: readingRulerEnabled ? null : _verseKeys[vNum],
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Semantics(
+                    button: true,
+                    selected: isSelected,
+                    label: semanticLabel,
+                    child: Material(
+                      color: tileBg ?? Colors.transparent,
+                      borderRadius: verseTileRadius,
+                      child: InkWell(
+                        key: Key('bible_verse_$vNum'),
+                        borderRadius: verseTileRadius,
+                        onTap: () => _toggleVerseSelection(vNum),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: tileDecoration,
+                            child: ExcludeSemantics(
+                              child: Text.rich(
+                                textAlign: TextAlign.left,
                                 TextSpan(
-                                  text: '$vNum  ',
-                                  style: isPlaying || isSelected
-                                      ? activeVerseNumStyle
-                                      : defaultVerseNumStyle,
+                                  children: [
+                                    if (highlight != null)
+                                      WidgetSpan(
+                                        alignment: PlaceholderAlignment.middle,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(right: 4),
+                                          child: Icon(
+                                            highlight.symbol,
+                                            key: Key(
+                                              'bible_verse_${vNum}_highlight_symbol',
+                                            ),
+                                            size: verseNumFontSize + 1,
+                                            color: highlight.accentColor,
+                                          ),
+                                        ),
+                                      ),
+                                    TextSpan(
+                                      text: '$vNum  ',
+                                      style: isPlaying || isSelected
+                                          ? activeVerseNumStyle
+                                          : defaultVerseNumStyle,
+                                    ),
+                                    TextSpan(
+                                      text: text,
+                                      style: isSelected
+                                          ? selectedVerseBodyStyle
+                                          : verseBodyStyle,
+                                    ),
+                                  ],
                                 ),
-                                TextSpan(
-                                  text: text,
-                                  style: isSelected
-                                      ? selectedVerseBodyStyle
-                                      : verseBodyStyle,
-                                ),
-                              ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
-            );
+                );
 
-            // ⚡ Bolt: Skip AnimatedOpacity (AnimationController + FadeTransition layer) when Reading Ruler is disabled.
-            if (!readingRulerEnabled) {
-              return verseTile;
-            }
-            return AnimatedOpacity(
-              key: _verseKeys[vNum],
-              duration: rulerAnimDuration,
-              opacity: isRulerActive ? 1.0 : 0.35,
-              child: verseTile,
+                // ⚡ Bolt: Skip AnimatedOpacity (AnimationController + FadeTransition layer) when Reading Ruler is disabled.
+                if (!readingRulerEnabled) {
+                  return verseTile;
+                }
+                return AnimatedOpacity(
+                  key: _verseKeys[vNum],
+                  duration: rulerAnimDuration,
+                  opacity: isRulerActive ? 1.0 : 0.35,
+                  child: verseTile,
+                );
+              },
             );
           },
         ),
@@ -2936,14 +2960,22 @@ class BibleReaderTabState extends State<BibleReaderTab> {
           child: Column(
             children: [
               _buildTopReaderBar(context),
-              _buildAudioControlBar(context),
+              ValueListenableBuilder<int>(
+                valueListenable: _verseUiRevision,
+                builder: (BuildContext context, int _, Widget? _) =>
+                    _buildAudioControlBar(context),
+              ),
               Expanded(child: _buildChapterBody(context)),
               AnimatedSize(
                 duration: MediaQuery.of(context).disableAnimations
                     ? Duration.zero
                     : const Duration(milliseconds: 200),
                 curve: Curves.easeOutCubic,
-                child: _buildSelectionActionBar(context),
+                child: ValueListenableBuilder<int>(
+                  valueListenable: _verseUiRevision,
+                  builder: (BuildContext context, int _, Widget? _) =>
+                      _buildSelectionActionBar(context),
+                ),
               ),
             ],
           ),
@@ -2951,4 +2983,64 @@ class BibleReaderTabState extends State<BibleReaderTab> {
       ),
     );
   }
+}
+
+typedef _VerseTileSlice = ({
+  bool isSelected,
+  bool isPlaying,
+  bool isRulerActive,
+  BibleHighlightColor? highlight,
+});
+
+class _BibleVerseTileHost extends StatefulWidget {
+  final ValueListenable<int> revision;
+  final _VerseTileSlice Function() readSlice;
+  final Widget Function(BuildContext context, _VerseTileSlice slice) builder;
+
+  const _BibleVerseTileHost({
+    super.key,
+    required this.revision,
+    required this.readSlice,
+    required this.builder,
+  });
+
+  @override
+  State<_BibleVerseTileHost> createState() => _BibleVerseTileHostState();
+}
+
+class _BibleVerseTileHostState extends State<_BibleVerseTileHost> {
+  late _VerseTileSlice _slice;
+
+  @override
+  void initState() {
+    super.initState();
+    _slice = widget.readSlice();
+    widget.revision.addListener(_onRevision);
+  }
+
+  @override
+  void didUpdateWidget(covariant _BibleVerseTileHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision) {
+      oldWidget.revision.removeListener(_onRevision);
+      widget.revision.addListener(_onRevision);
+    }
+    _slice = widget.readSlice();
+  }
+
+  @override
+  void dispose() {
+    widget.revision.removeListener(_onRevision);
+    super.dispose();
+  }
+
+  void _onRevision() {
+    final _VerseTileSlice next = widget.readSlice();
+    if (next != _slice) {
+      setState(() => _slice = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _slice);
 }
