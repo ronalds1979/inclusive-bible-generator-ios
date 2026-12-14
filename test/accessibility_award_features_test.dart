@@ -29,6 +29,19 @@ class _FakeVoiceVerseService extends VoiceVerseService {
   }) async => spokenResult;
 }
 
+class _MidToneContrastSampler extends ContrastSampler {
+  const _MidToneContrastSampler();
+
+  @override
+  Future<BackgroundLuminanceProfile?> sampleAsset(String assetPath) async {
+    return const BackgroundLuminanceProfile(
+      top: 0.26,
+      center: 0.26,
+      bottom: 0.26,
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -437,6 +450,61 @@ void main() {
           findsWidgets,
         );
         expect(find.text('Share Format'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Inclusivity Scorecard Contrast chip expands Text Color and Clear Font scrolls to Font Size',
+      (WidgetTester tester) async {
+        tester.platformDispatcher.localeTestValue = const Locale('en', 'US');
+        addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+
+        await tester.runAsync(() async {
+          await tester.pumpWidget(
+            const MyApp(
+              initialTabIndex: 1,
+              contrastSampler: _MidToneContrastSampler(),
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        await tester.pumpAndSettle();
+
+        // Trigger Clear Font check (< 22) via Style -> Decrease font size (22 -> 20)
+        await tester.tap(find.text('Style'));
+        await tester.pumpAndSettle();
+        final Finder decreaseBtn = find.byTooltip('Decrease font size');
+        await tester.ensureVisible(decreaseBtn);
+        await tester.tap(decreaseBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Font Size: 20'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'White'), findsNothing);
+        expect(find.text('Suggest Safe Color'), findsNothing);
+
+        await tester.tap(find.text('Audio & Text'));
+        await tester.pumpAndSettle();
+
+        final Finder clearFontChip = find.widgetWithText(
+          ActionChip,
+          'Clear Font',
+        );
+        await tester.ensureVisible(clearFontChip);
+        await tester.tap(clearFontChip);
+        await tester.pumpAndSettle();
+        expect(find.text('Font Size: 20'), findsOneWidget);
+
+        await tester.tap(find.text('Audio & Text'));
+        await tester.pumpAndSettle();
+        final Finder contrastChip = find.widgetWithText(
+          ActionChip,
+          'WCAG Contrast',
+        );
+        await tester.ensureVisible(contrastChip);
+        await tester.tap(contrastChip);
+        await tester.pumpAndSettle();
+
+        expect(find.widgetWithText(ChoiceChip, 'White'), findsOneWidget);
+        expect(find.text('Suggest Safe Color'), findsOneWidget);
       },
     );
   });

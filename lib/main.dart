@@ -349,6 +349,9 @@ class _MyHomePageState extends State<MyHomePage> {
   final FocusNode _verseFocusNode = FocusNode();
   final GlobalKey _typographySectionKey = GlobalKey();
   final GlobalKey _contrastSectionKey = GlobalKey();
+  final GlobalKey _fontSizeSectionKey = GlobalKey();
+  final ExpansibleController _typographyController = ExpansibleController();
+  final ExpansibleController _contrastController = ExpansibleController();
   final TextEditingController _verseSearchController = TextEditingController();
   BackgroundLuminanceProfile? _sampledBgProfile;
   int _sampleSeq = 0;
@@ -653,6 +656,8 @@ class _MyHomePageState extends State<MyHomePage> {
     _imageDescriptionController.dispose();
     _imageDescriptionFocusNode.dispose();
     _verseFocusNode.dispose();
+    _typographyController.dispose();
+    _contrastController.dispose();
     _verseSearchController.dispose();
     referenceController.dispose();
     verseController.dispose();
@@ -4481,6 +4486,7 @@ class _MyHomePageState extends State<MyHomePage> {
 
   Widget _buildCollapsibleCategory({
     Key? key,
+    ExpansibleController? controller,
     required String title,
     String? currentValue,
     IconData? icon,
@@ -4495,6 +4501,7 @@ class _MyHomePageState extends State<MyHomePage> {
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          controller: controller,
           tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
           childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
@@ -4587,6 +4594,7 @@ class _MyHomePageState extends State<MyHomePage> {
                     final (activeFamily, isDefault) = typoHeader;
                     return _buildCollapsibleCategory(
                       key: _typographySectionKey,
+                      controller: _typographyController,
                       title: generator.getLocaleString(
                         lang,
                         "typography_section_title",
@@ -5520,6 +5528,7 @@ class _MyHomePageState extends State<MyHomePage> {
           builder: (context, headerColor, child) {
             return _buildCollapsibleCategory(
               key: _contrastSectionKey,
+              controller: _contrastController,
               title: generator.getLocaleString(lang, "font_color_label"),
               currentValue: ColorAccessibility.describeColorName(
                 headerColor,
@@ -5742,6 +5751,7 @@ class _MyHomePageState extends State<MyHomePage> {
           valueListenable: _fontSizeNotifier,
           builder: (context, sizeValue, _) {
             return Column(
+              key: _fontSizeSectionKey,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
@@ -6667,6 +6677,7 @@ class _MyHomePageState extends State<MyHomePage> {
                         onFix: () => _jumpToFixTarget(
                           tabIndex: _tabStyle,
                           sectionKey: _contrastSectionKey,
+                          sectionController: _contrastController,
                         ),
                       ),
                       buildCheckChip(
@@ -6695,10 +6706,20 @@ class _MyHomePageState extends State<MyHomePage> {
                           "inclusivity_check_typography",
                         ),
                         ok: typographyOk,
-                        onFix: () => _jumpToFixTarget(
-                          tabIndex: _tabStyle,
-                          sectionKey: _typographySectionKey,
-                        ),
+                        onFix: () {
+                          final bool needsFontFamilyFix =
+                              style.fontFamily == VerseFontFamily.cursive &&
+                              verseText.length > 80;
+                          _jumpToFixTarget(
+                            tabIndex: _tabStyle,
+                            sectionKey: needsFontFamilyFix
+                                ? _typographySectionKey
+                                : _fontSizeSectionKey,
+                            sectionController: needsFontFamilyFix
+                                ? _typographyController
+                                : null,
+                          );
+                        },
                       ),
                       buildCheckChip(
                         label: generator.getLocaleString(
@@ -6725,11 +6746,13 @@ class _MyHomePageState extends State<MyHomePage> {
   void _jumpToFixTarget({
     required int tabIndex,
     GlobalKey? sectionKey,
+    ExpansibleController? sectionController,
     FocusNode? focusNode,
   }) {
     _selectTab(tabIndex);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      sectionController?.expand();
       final BuildContext? targetCtx =
           focusNode?.context ?? sectionKey?.currentContext;
       if (targetCtx != null) {
