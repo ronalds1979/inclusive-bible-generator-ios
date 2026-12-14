@@ -918,6 +918,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
   Future<void> _showBookChapterSheet() async {
     final List<String> canonicalBooks = getCanonicalBooks(widget.bibleLang);
     final TextEditingController filterController = TextEditingController();
+    final FocusNode filterFocusNode = FocusNode();
     int? pickingChaptersForBookNr;
 
     await showModalBottomSheet<void>(
@@ -1000,25 +1001,32 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                               final int ch = index + 1;
                               final bool isCurrent =
                                   chosenBook == _bookNr && ch == _chapter;
-                              return Material(
-                                color: isCurrent
-                                    ? colors.primary
-                                    : colors.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(12),
-                                child: InkWell(
+                              return Semantics(
+                                button: true,
+                                selected: isCurrent,
+                                label: '$chosenName $ch',
+                                child: Material(
+                                  color: isCurrent
+                                      ? colors.primary
+                                      : colors.surfaceContainerHighest,
                                   borderRadius: BorderRadius.circular(12),
-                                  onTap: () {
-                                    Navigator.of(sheetContext).pop();
-                                    _navigateTo(chosenBook, ch);
-                                  },
-                                  child: Center(
-                                    child: Text(
-                                      '$ch',
-                                      style: textTheme.titleSmall?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: isCurrent
-                                            ? colors.onPrimary
-                                            : colors.onSurface,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () {
+                                      Navigator.of(sheetContext).pop();
+                                      _navigateTo(chosenBook, ch);
+                                    },
+                                    child: Center(
+                                      child: ExcludeSemantics(
+                                        child: Text(
+                                          '$ch',
+                                          style: textTheme.titleSmall?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                            color: isCurrent
+                                                ? colors.onPrimary
+                                                : colors.onSurface,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1047,6 +1055,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
             void clearFilter() {
               filterController.clear();
               setSheetState(() {});
+              filterFocusNode.requestFocus();
             }
 
             return DraggableScrollableSheet(
@@ -1062,6 +1071,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                     children: [
                       TextField(
                         controller: filterController,
+                        focusNode: filterFocusNode,
                         maxLength: 60,
                         decoration: InputDecoration(
                           counterText: '',
@@ -1253,6 +1263,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
         );
       },
     );
+    filterFocusNode.dispose();
     filterController.dispose();
   }
 
