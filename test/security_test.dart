@@ -15,6 +15,7 @@ import 'package:app/services/contrast_sampler.dart';
 import 'package:app/services/gemini_handoff_service.dart';
 import 'package:app/services/image_validation.dart';
 import 'package:app/services/media_export_service.dart';
+import 'package:app/services/offline_bible_cache.dart';
 import 'package:app/services/temp_file_cleanup.dart';
 import 'package:app/services/voice_verse_service.dart';
 import 'package:app/widgets/verse_preview_card.dart';
@@ -899,6 +900,78 @@ void main() {
           ),
           isEmpty,
         );
+      } finally {
+        await tempDir.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'OfflineBibleCache rejects oversized files, symlinks, and strips Bidi/control chars',
+    () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp(
+        'ibg_ios_offline_sec_',
+      );
+      try {
+        final OfflineBibleCache cache = OfflineBibleCache(
+          directoryProvider: () async => tempDir,
+        );
+        final Directory cacheSubdir = Directory(
+          '${tempDir.path}/offline_bible_chapters',
+        )..createSync();
+
+        // 1. Oversized cache file (> maxChapterFileBytes) must be rejected
+        final File oversized = File('${cacheSubdir.path}/web_19_23.json');
+        await oversized.writeAsString(
+          '{"1":"${'A' * (OfflineBibleCache.maxChapterFileBytes + 64)}"}',
+        );
+        expect(
+          await cache.hasChapter(bibleId: 'web', bookNr: 19, chapter: 23),
+          isFalse,
+        );
+        expect(
+          await cache.loadChapter(bibleId: 'web', bookNr: 19, chapter: 23),
+          isNull,
+        );
+
+        // 2. Control/Bidi/HTML payloads must be stripped and verse text bounded
+        final File poisoned = File('${cacheSubdir.path}/web_43_3.json');
+        await poisoned.writeAsString(
+          jsonEncode({
+            '16': '<script>x</script>For God\u202E\x07 loved ${'z' * 2500}',
+          }),
+        );
+        final Map<int, String>? loaded = await cache.loadChapter(
+          bibleId: 'web',
+          bookNr: 43,
+          chapter: 3,
+        );
+        expect(loaded, isNotNull);
+        expect(loaded![16]!.contains('\u202E'), isFalse);
+        expect(loaded[16]!.contains('\x07'), isFalse);
+        expect(loaded[16]!.contains('<script>'), isFalse);
+        expect(
+          loaded[16]!.length,
+          lessThanOrEqualTo(OfflineBibleCache.maxVerseTextChars),
+        );
+
+        // 3. Symlinked chapter files must be rejected when symlinks are supported
+        final File target = File('${tempDir.path}/outside.json')
+          ..writeAsStringSync('{"1":"secret"}');
+        final Link linkFile = Link('${cacheSubdir.path}/web_1_1.json');
+        try {
+          await linkFile.create(target.path);
+          expect(
+            await cache.hasChapter(bibleId: 'web', bookNr: 1, chapter: 1),
+            isFalse,
+          );
+          expect(
+            await cache.loadChapter(bibleId: 'web', bookNr: 1, chapter: 1),
+            isNull,
+          );
+        } on FileSystemException {
+          // Symlink creation may require elevation on Windows without Developer Mode.
+        }
       } finally {
         await tempDir.delete(recursive: true);
       }

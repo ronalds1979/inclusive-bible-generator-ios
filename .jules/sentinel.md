@@ -24,3 +24,8 @@
 **Vulnerability:** `GetBibleAPI._getBoundedResponse()` (`lib/getbible_api.dart`) called `await streamed.stream.drain<void>()` when `contentLength > maxResponseBytes`, without a timeout or byte cap.
 **Learning:** `Stream.drain()` reads and discards the entire HTTP body until EOF with no deadline, allowing an upstream/MITM advertising an oversized `Content-Length` that trickles or stalls to hang the request indefinitely despite `.timeout()` around `send()` and `collectChunks()`.
 **Prevention:** Cancel the `StreamSubscription` immediately with a bounded `.timeout()` instead of draining oversized HTTP responses.
+
+## 2026-12-14 - Missing Symlink Lineage, Size Bounds & Text Sanitization in OfflineBibleCache
+**Vulnerability:** `OfflineBibleCache` (`lib/services/offline_bible_cache.dart`) used `File.exists()`, `readAsString()`, `writeAsString()`, and `delete()` without `hasSymbolicLinkInLineage()`, `followLinks: false`, a maximum chapter file byte bound, or control/Bidi/HTML sanitization on persisted verse strings.
+**Learning:** Hardening remote HTTP parsers (`GetBibleAPI`) and media exporters (`MediaExportService`) leaves disk-persisted JSON chapter caches vulnerable to symlink redirection, unbounded reads, and Bidi/control-char injection if local storage helpers omit the shared guards.
+**Prevention:** Enforce `hasSymbolicLinkInLineage()`, `FileSystemEntity.type(..., followLinks: false)`, `maxChapterFileBytes`, and `Generator.sanitizeText(GetBibleAPI.cleanVerseText(...), maxLength: ...)` on both cache reads and writes.
