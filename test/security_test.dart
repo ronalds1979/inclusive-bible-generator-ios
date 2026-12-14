@@ -11,6 +11,7 @@ import 'package:http/testing.dart';
 import 'package:app/generator.dart';
 import 'package:app/getbible_api.dart';
 import 'package:app/main.dart';
+import 'package:app/services/bible_highlight_service.dart';
 import 'package:app/services/contrast_sampler.dart';
 import 'package:app/services/gemini_handoff_service.dart';
 import 'package:app/services/image_validation.dart';
@@ -968,6 +969,66 @@ void main() {
           expect(
             await cache.loadChapter(bibleId: 'web', bookNr: 1, chapter: 1),
             isNull,
+          );
+        } on FileSystemException {
+          // Symlink creation may require elevation on Windows without Developer Mode.
+        }
+      } finally {
+        await tempDir.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'BibleHighlightService rejects oversized JSON, NaN fontSize, and symlinked files',
+    () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp(
+        'ibg_ios_highlight_sec_',
+      );
+      try {
+        final BibleHighlightService service = BibleHighlightService(
+          directoryProvider: () async => tempDir,
+        );
+
+        final File typoFile = File(
+          '${tempDir.path}/bible_reader_typography.json',
+        );
+        await typoFile.writeAsString(
+          '{"fontSize":20,"pad":"${'A' * BibleHighlightService.maxTypographyFileBytes}"}',
+        );
+        final BibleReaderTypography oversizedTypo = await service
+            .loadTypography();
+        expect(
+          oversizedTypo.fontSize,
+          equals(BibleReaderTypography.defaultFontSize),
+        );
+
+        await typoFile.writeAsString('{"fontSize":"NaN"}');
+        final BibleReaderTypography nanTypo = await service.loadTypography();
+        expect(nanTypo.fontSize.isFinite, isTrue);
+        expect(nanTypo.fontSize, equals(BibleReaderTypography.defaultFontSize));
+
+        final File highlightsFile = File(
+          '${tempDir.path}/bible_highlights.json',
+        );
+        await highlightsFile.writeAsString(
+          '{"1:1:1":"yellow","pad":"${'B' * BibleHighlightService.maxHighlightsFileBytes}"}',
+        );
+        expect(await service.loadHighlights(), isEmpty);
+
+        final File target = File('${tempDir.path}/outside_highlights.json')
+          ..writeAsStringSync('{"1:1:1":"yellow"}');
+        await highlightsFile.delete();
+        final Link linkFile = Link(highlightsFile.path);
+        try {
+          await linkFile.create(target.path);
+          expect(await service.loadHighlights(), isEmpty);
+          await service.saveHighlights(const {
+            '43:3:16': BibleHighlightColor.blue,
+          });
+          expect(
+            await target.readAsString(),
+            equals('{"1:1:1":"yellow"}'),
           );
         } on FileSystemException {
           // Symlink creation may require elevation on Windows without Developer Mode.

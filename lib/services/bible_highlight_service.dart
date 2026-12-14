@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import '../widgets/verse_preview_card.dart';
+import 'image_validation.dart';
 
 /// Reading surface theme options for the Bible reader tab.
 enum BibleReadingTheme {
@@ -176,6 +177,8 @@ enum BibleHighlightColor {
 class BibleHighlightService {
   static const String _fileName = 'bible_highlights.json';
   static const String _typographyFileName = 'bible_reader_typography.json';
+  static const int maxTypographyFileBytes = 16 * 1024;
+  static const int maxHighlightsFileBytes = 512 * 1024;
   static const int _maxEntries = 10000;
   static final RegExp _keyRegExp = RegExp(r'^\d{1,2}:\d{1,3}:\d{1,3}$');
 
@@ -191,11 +194,37 @@ class BibleHighlightService {
     required int verse,
   }) => '$bookNr:$chapter:$verse';
 
+  static Future<bool> _isSafeRegularFile(File file, {required int maxBytes}) async {
+    try {
+      // 🛡️ Sentinel: Reject symlinks across ancestor lineage, non-regular files, and oversized JSON files
+      if (await hasSymbolicLinkInLineage(file.path)) return false;
+      if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
+        return false;
+      }
+      final int len = await file.length();
+      return len > 0 && len <= maxBytes;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> _writeSafeJsonFile(File file, String encoded, {required int maxBytes}) async {
+    final FileSystemEntityType existingType = await FileSystemEntity.type(file.path, followLinks: false);
+    if (existingType != FileSystemEntityType.notFound && existingType != FileSystemEntityType.file) {
+      return;
+    }
+    if (utf8.encode(encoded).length > maxBytes) return;
+    await file.writeAsString(encoded);
+  }
+
   Future<File?> _resolveFile([String name = _fileName]) async {
     try {
       final Directory dir =
           await (_directoryProvider ?? getApplicationSupportDirectory)();
-      return File('${dir.path}/$name');
+      if (await hasSymbolicLinkInLineage(dir.path)) return null;
+      final String path = '${dir.path}/$name';
+      if (await hasSymbolicLinkInLineage(path)) return null;
+      return File(path);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('BibleHighlightService directory unavailable: $e');
@@ -208,7 +237,9 @@ class BibleHighlightService {
     final File? file = await _resolveFile(_typographyFileName);
     if (file == null) return const BibleReaderTypography();
     try {
-      if (!await file.exists()) return const BibleReaderTypography();
+      if (!await _isSafeRegularFile(file, maxBytes: maxTypographyFileBytes)) {
+        return const BibleReaderTypography();
+      }
       final dynamic decoded = jsonDecode(await file.readAsString());
       if (decoded is! Map) return const BibleReaderTypography();
       final String? familyName = decoded['fontFamily']?.toString();
@@ -224,7 +255,8 @@ class BibleHighlightService {
       final num? rawSize = decoded['fontSize'] is num
           ? decoded['fontSize'] as num
           : num.tryParse(decoded['fontSize']?.toString() ?? '');
-      final double size = rawSize != null
+      // 🛡️ Sentinel: Guard rawSize.isFinite so NaN/Infinity values cannot pass .clamp() into layout
+      final double size = rawSize != null && rawSize.isFinite
           ? rawSize.toDouble().clamp(
               BibleReaderTypography.minFontSize,
               BibleReaderTypography.maxFontSize,
@@ -260,20 +292,21 @@ class BibleHighlightService {
     final File? file = await _resolveFile(_typographyFileName);
     if (file == null) return;
     try {
-      await file.writeAsString(
-        jsonEncode({
-          'fontFamily': typography.fontFamily.name,
-          'fontSize': typography.fontSize.clamp(
-            BibleReaderTypography.minFontSize,
-            BibleReaderTypography.maxFontSize,
-          ),
-          'dyslexiaFriendly': typography.dyslexiaFriendly,
-          'readingTheme': typography.readingTheme.id,
-          'readingRulerEnabled': typography.readingRulerEnabled,
-          'reduceAutoScroll': typography.reduceAutoScroll,
-          'ttsGender': typography.ttsGender,
-        }),
-      );
+      final String encoded = jsonEncode({
+        'fontFamily': typography.fontFamily.name,
+        'fontSize': typography.fontSize.isFinite
+            ? typography.fontSize.clamp(
+                BibleReaderTypography.minFontSize,
+                BibleReaderTypography.maxFontSize,
+              )
+            : BibleReaderTypography.defaultFontSize,
+        'dyslexiaFriendly': typography.dyslexiaFriendly,
+        'readingTheme': typography.readingTheme.id,
+        'readingRulerEnabled': typography.readingRulerEnabled,
+        'reduceAutoScroll': typography.reduceAutoScroll,
+        'ttsGender': typography.ttsGender,
+      });
+      await _writeSafeJsonFile(file, encoded, maxBytes: maxTypographyFileBytes);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('Error saving Bible reader typography: $e');
@@ -285,7 +318,9 @@ class BibleHighlightService {
     final File? file = await _resolveFile();
     if (file == null) return <String, BibleHighlightColor>{};
     try {
-      if (!await file.exists()) return <String, BibleHighlightColor>{};
+      if (!await _isSafeRegularFile(file, maxBytes: maxHighlightsFileBytes)) {
+        return <String, BibleHighlightColor>{};
+      }
       final String raw = await file.readAsString();
       final dynamic decoded = jsonDecode(raw);
       if (decoded is! Map) return <String, BibleHighlightColor>{};
@@ -323,7 +358,11 @@ class BibleHighlightService {
           serialized[entry.key] = entry.value.id;
         }
       }
-      await file.writeAsString(jsonEncode(serialized));
+      await _writeSafeJsonFile(
+        file,
+        jsonEncode(serialized),
+        maxBytes: maxHighlightsFileBytes,
+      );
     } catch (e) {
       if (kDebugMode) {
         debugPrint('Error saving Bible highlights: $e');

@@ -29,3 +29,8 @@
 **Vulnerability:** `OfflineBibleCache` (`lib/services/offline_bible_cache.dart`) used `File.exists()`, `readAsString()`, `writeAsString()`, and `delete()` without `hasSymbolicLinkInLineage()`, `followLinks: false`, a maximum chapter file byte bound, or control/Bidi/HTML sanitization on persisted verse strings.
 **Learning:** Hardening remote HTTP parsers (`GetBibleAPI`) and media exporters (`MediaExportService`) leaves disk-persisted JSON chapter caches vulnerable to symlink redirection, unbounded reads, and Bidi/control-char injection if local storage helpers omit the shared guards.
 **Prevention:** Enforce `hasSymbolicLinkInLineage()`, `FileSystemEntity.type(..., followLinks: false)`, `maxChapterFileBytes`, and `Generator.sanitizeText(GetBibleAPI.cleanVerseText(...), maxLength: ...)` on both cache reads and writes.
+
+## 2026-12-14 - Missing Symlink Lineage, Size Bounds & Finite Clamp Guard in BibleHighlightService
+**Vulnerability:** `BibleHighlightService` (`lib/services/bible_highlight_service.dart`) used `File.exists()`, `readAsString()`, and `writeAsString()` without `hasSymbolicLinkInLineage()`, `followLinks: false`, or byte caps, and `loadTypography()` clamped `rawSize` without checking `rawSize.isFinite`.
+**Learning:** Hardening `OfflineBibleCache` left sibling local JSON persistence (`BibleHighlightService`) exposed to symlink redirection, unbounded JSON reads, and `NaN` font-size propagation (since `double.nan.clamp(...)` returns `NaN` in Dart).
+**Prevention:** Enforce `hasSymbolicLinkInLineage()`, `FileSystemEntity.type(..., followLinks: false)`, explicit JSON byte limits (`16 KB` typography / `512 KB` highlights), and `rawSize.isFinite` checks before `.clamp()`.
