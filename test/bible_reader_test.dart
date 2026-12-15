@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:app/getbible_api.dart';
 import 'package:app/main.dart';
@@ -836,5 +837,85 @@ void main() {
         expect(find.byType(VersePreviewCard), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'Audio control bar disables previous/next verse buttons at chapter boundaries',
+      (WidgetTester tester) async {
+        final _PendingChapterTtsService tts = _PendingChapterTtsService();
+        await tester.runAsync(() async {
+          await tester.pumpWidget(
+            MyApp(
+              ttsService: tts,
+              highlightService: _MemoryBibleHighlightService(),
+              offlineBibleCache: _MemoryOfflineBibleCache(),
+              chapterFetcherOverride: ({
+                required String bibleId,
+                required int bookNr,
+                required int chapter,
+                required String lang,
+              }) async => const {
+                1: 'In the beginning God created the heaven and the earth.',
+                2: 'And the earth was without form, and void.',
+              },
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        });
+        await tester.pumpAndSettle();
+
+        // Start playback on verse 1, then pause so the audio control bar stays visible.
+        await tester.tap(find.byKey(const Key('bible_play_audio_button')));
+        await tester.pump();
+        expect(find.byKey(const Key('bible_audio_control_bar')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('bible_audio_pause_resume_button')));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<IconButton>(find.byKey(const Key('bible_audio_prev_button'))).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<IconButton>(find.byKey(const Key('bible_audio_next_button'))).onPressed,
+          isNotNull,
+        );
+
+        // Skip to verse 2 (last verse): prev enables and next disables.
+        await tester.tap(find.byKey(const Key('bible_audio_next_button')));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<IconButton>(find.byKey(const Key('bible_audio_prev_button'))).onPressed,
+          isNotNull,
+        );
+        expect(
+          tester.widget<IconButton>(find.byKey(const Key('bible_audio_next_button'))).onPressed,
+          isNull,
+        );
+      },
+    );
   });
+}
+
+class _PendingChapterTtsService extends TtsService {
+  final List<Completer<bool>> _pending = <Completer<bool>>[];
+
+  @override
+  Future<bool> speakUtterance({
+    required String text,
+    required String lang,
+    required String gender,
+    double? speechRate,
+    bool configureVoice = true,
+  }) {
+    final Completer<bool> c = Completer<bool>();
+    _pending.add(c);
+    return c.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    for (final Completer<bool> c in _pending) {
+      if (!c.isCompleted) c.complete(false);
+    }
+    _pending.clear();
+  }
 }

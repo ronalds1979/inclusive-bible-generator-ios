@@ -885,6 +885,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
         _playingVerse = _sortedVerseNums[nextIdx];
         _focusedVerse = _sortedVerseNums[nextIdx];
       });
+      _verseUiRevision.value++;
       _scrollToVerse(_sortedVerseNums[nextIdx]);
     } else {
       await _startPlaybackFromIndex(nextIdx);
@@ -2246,6 +2247,11 @@ class BibleReaderTabState extends State<BibleReaderTab> {
       _readerSpeedMultiplier % 1 == 0 ? 0 : 2,
     ).replaceAll(_trailingZeroRegExp, '')}x';
 
+    final int currentPlayIdx = _sortedVerseNums.indexOf(_playingVerse!);
+    final bool canPrev = currentPlayIdx > 0;
+    final bool canNext =
+        currentPlayIdx >= 0 && currentPlayIdx < _sortedVerseNums.length - 1;
+
     return Container(
       key: const Key('bible_audio_control_bar'),
       width: double.infinity,
@@ -2265,7 +2271,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                 icon: const Icon(Icons.skip_previous_rounded),
                 tooltip: _t('bible_prev_verse_tooltip'),
                 color: colors.onPrimaryContainer,
-                onPressed: () => _skipAudioVerse(-1),
+                onPressed: canPrev ? () => _skipAudioVerse(-1) : null,
               ),
               IconButton(
                 key: const Key('bible_audio_pause_resume_button'),
@@ -2291,7 +2297,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
                 icon: const Icon(Icons.skip_next_rounded),
                 tooltip: _t('bible_next_verse_tooltip'),
                 color: colors.onPrimaryContainer,
-                onPressed: () => _skipAudioVerse(1),
+                onPressed: canNext ? () => _skipAudioVerse(1) : null,
               ),
             ],
           ),
