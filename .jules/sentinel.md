@@ -34,3 +34,8 @@
 **Vulnerability:** `BibleHighlightService` (`lib/services/bible_highlight_service.dart`) used `File.exists()`, `readAsString()`, and `writeAsString()` without `hasSymbolicLinkInLineage()`, `followLinks: false`, or byte caps, and `loadTypography()` clamped `rawSize` without checking `rawSize.isFinite`.
 **Learning:** Hardening `OfflineBibleCache` left sibling local JSON persistence (`BibleHighlightService`) exposed to symlink redirection, unbounded JSON reads, and `NaN` font-size propagation (since `double.nan.clamp(...)` returns `NaN` in Dart).
 **Prevention:** Enforce `hasSymbolicLinkInLineage()`, `FileSystemEntity.type(..., followLinks: false)`, explicit JSON byte limits (`16 KB` typography / `512 KB` highlights), and `rawSize.isFinite` checks before `.clamp()`.
+
+## 2026-12-15 - Uncancelled Chunked HTTP Stream Subscriptions on Timeout
+**Vulnerability:** `GetBibleAPI._getBoundedResponse()` (`lib/getbible_api.dart`) cancelled the stream subscription on oversized `Content-Length`, but still used `await for` inside `.timeout(timeout)` for chunked responses.
+**Learning:** In Dart, `Future.timeout()` around an `await for` stream loop throws `TimeoutException` to the caller without cancelling the underlying `StreamSubscription`, leaving stalled HTTP sockets/streams open in the background.
+**Prevention:** Use an explicit `StreamSubscription` + `Completer` in `_getBoundedResponse()` and cancel the subscription in `finally` whenever the stream does not finish normally.

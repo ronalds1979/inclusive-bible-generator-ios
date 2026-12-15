@@ -1038,4 +1038,65 @@ void main() {
       }
     },
   );
+
+  test(
+    'GetBibleAPI cancels chunked stream subscriptions on timeout and mid-stream size overflow',
+    () async {
+      int cancelledCount = 0;
+      final List<StreamController<List<int>>> controllers =
+          <StreamController<List<int>>>[];
+      final MockClient stalledClient = MockClient.streaming((
+        request,
+        bodyStream,
+      ) async {
+        final StreamController<List<int>> controller =
+            StreamController<List<int>>(
+              onCancel: () {
+                cancelledCount += 1;
+              },
+            );
+        controllers.add(controller);
+        controller.add(utf8.encode('{"partial":'));
+        return http.StreamedResponse(controller.stream, 200);
+      });
+
+      final MockClient overflowClient = MockClient.streaming((
+        request,
+        bodyStream,
+      ) async {
+        final StreamController<List<int>> controller =
+            StreamController<List<int>>(
+              onCancel: () {
+                cancelledCount += 1;
+              },
+            );
+        controllers.add(controller);
+        controller.add(List<int>.filled(GetBibleAPI.maxResponseBytes + 1, 65));
+        return http.StreamedResponse(controller.stream, 200);
+      });
+
+      try {
+        await expectLater(
+          GetBibleAPI.getBoundedResponseForTest(
+            stalledClient,
+            Uri.parse('https://api.getbible.net/v2/web/43/3.json'),
+            timeout: const Duration(milliseconds: 50),
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+        await expectLater(
+          GetBibleAPI.getBoundedResponseForTest(
+            overflowClient,
+            Uri.parse('https://api.getbible.net/v2/web/43/3.json'),
+          ),
+          throwsA(isA<HttpException>()),
+        );
+        expect(cancelledCount, equals(2));
+      } finally {
+        for (final StreamController<List<int>> c in controllers) {
+          await c.close();
+        }
+      }
+    },
+  );
 }

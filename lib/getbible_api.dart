@@ -240,6 +240,18 @@ class GetBibleAPI {
     return null;
   }
 
+  static Future<void> _cancelStreamQuietly(
+    StreamSubscription<List<int>>? subscription,
+  ) async {
+    if (subscription == null) return;
+    try {
+      await subscription
+          .cancel()
+          .catchError((_) {})
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
+    } catch (_) {}
+  }
+
   static Future<({int statusCode, String body})> _getBoundedResponse(
     http.Client client,
     Uri uri, {
@@ -257,32 +269,59 @@ class GetBibleAPI {
     if (contentLength != null && contentLength > maxResponseBytes) {
       // 🛡️ Sentinel: Cancel oversized streams with a short timeout instead of draining
       // so advertised multi-GB payloads abort immediately without hanging or wasting bandwidth.
-      final StreamSubscription<List<int>> subscription = streamed.stream.listen(
-        (_) {},
-        onError: (_) {},
-        cancelOnError: true,
+      await _cancelStreamQuietly(
+        streamed.stream.listen((_) {}, onError: (_) {}, cancelOnError: true),
       );
-      await subscription
-          .cancel()
-          .catchError((_) {})
-          .timeout(const Duration(seconds: 2), onTimeout: () {});
       throw const HttpException('Response exceeded maximum allowed size.');
     }
     final BytesBuilder builder = BytesBuilder(copy: false);
-    Future<void> collectChunks() async {
-      await for (final List<int> chunk in streamed.stream) {
-        if (builder.length + chunk.length > maxResponseBytes) {
-          throw const HttpException('Response exceeded maximum allowed size.');
-        }
-        builder.add(chunk);
+    final Completer<void> completer = Completer<void>();
+    StreamSubscription<List<int>>? subscription;
+    bool streamFinished = false;
+    try {
+      subscription = streamed.stream.listen(
+        (List<int> chunk) {
+          if (completer.isCompleted) return;
+          if (builder.length + chunk.length > maxResponseBytes) {
+            completer.completeError(
+              const HttpException('Response exceeded maximum allowed size.'),
+            );
+            return;
+          }
+          builder.add(chunk);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        },
+        onDone: () {
+          streamFinished = true;
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        },
+        cancelOnError: true,
+      );
+      // 🛡️ Sentinel: Ensure stalled chunked streams are explicitly cancelled when timeout fires
+      await completer.future.timeout(timeout);
+    } finally {
+      if (!streamFinished) {
+        await _cancelStreamQuietly(subscription);
       }
     }
-    await collectChunks().timeout(timeout);
     return (
       statusCode: streamed.statusCode,
       body: utf8.decode(builder.takeBytes(), allowMalformed: true),
     );
   }
+
+  @visibleForTesting
+  static Future<({int statusCode, String body})> getBoundedResponseForTest(
+    http.Client client,
+    Uri uri, {
+    Duration timeout = const Duration(seconds: 10),
+  }) => _getBoundedResponse(client, uri, timeout: timeout);
 
   static Future<String?> loadYouVersionApiKey({
     FlutterSecureStorage? secureStorage,
