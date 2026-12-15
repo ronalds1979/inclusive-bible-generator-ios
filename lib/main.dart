@@ -368,6 +368,11 @@ class _MyHomePageState extends State<MyHomePage> {
   late bool _creatorTabVisited = _selectedTabIndex != _tabBible;
   late int _lastCreatorTabIndex =
       _selectedTabIndex >= _tabVerse ? _selectedTabIndex : _tabVerse;
+  // ⚡ Bolt: Lazy-mount individual Creator step tabs (Background/Style/Audio) on first visit
+  // and memoize BibleReaderTab when its inputs haven't changed across Creator setState calls.
+  late final Set<int> _visitedCreatorSteps = {_lastCreatorTabIndex};
+  Object? _cachedBibleReaderKey;
+  Widget? _cachedBibleReaderWidget;
 
   String currentLang = "Português (Brasil)";
   final List<String> languages = const [
@@ -6779,6 +6784,7 @@ class _MyHomePageState extends State<MyHomePage> {
       } else {
         _creatorTabVisited = true;
         _lastCreatorTabIndex = index;
+        _visitedCreatorSteps.add(index);
       }
     });
     if (index >= _tabVerse && _workspaceScrollController.hasClients) {
@@ -6816,6 +6822,7 @@ class _MyHomePageState extends State<MyHomePage> {
       _selectedTabIndex = _tabVerse;
       _creatorTabVisited = true;
       _lastCreatorTabIndex = _tabVerse;
+      _visitedCreatorSteps.add(_tabVerse);
     });
     final String uiLang = getLangKey();
     unawaited(
@@ -7239,14 +7246,62 @@ class _MyHomePageState extends State<MyHomePage> {
     );
   }
 
+  Future<List<BibleSearchResult>> _handleBibleVerseSearch({
+    required String query,
+    required String versionId,
+    required String lang,
+  }) => widget.verseSearchOverride!(query, versionId, lang);
+
+  void _handleBibleLanguageChanged(String newCode) {
+    if (newCode != bibleLang) {
+      _switchBibleLanguage(newCode);
+    }
+  }
+
+  void _handleBibleVersionChanged(String newVersion) {
+    if (newVersion != selectedBibleVersion) {
+      setState(() => selectedBibleVersion = newVersion);
+      unawaited(_savePreferredBibleVersion(bibleLang, newVersion));
+    }
+  }
+
+  void _handleTtsGenderChanged(String newGender) {
+    if (newGender != gender) {
+      setState(() => gender = newGender);
+    }
+  }
+
   Widget _buildBibleReaderWorkspace(String lang) {
-    return BibleReaderTab(
+    final String? effectiveSelectedVersion =
+        selectedBibleVersion != "-" ? selectedBibleVersion : null;
+    // ⚡ Bolt: Return the cached BibleReaderTab instance when none of its inputs changed so
+    // Creator-tab setState calls short-circuit Element.updateChild in O(1) instead of
+    // rebuilding offstage BibleReaderTab and its verse tiles.
+    final Object key = (
+      lang,
+      bibleLang,
+      bibleVersionsMap,
+      effectiveSelectedVersion,
+      gender,
+      _ttsSpeedMultiplier,
+      _colorBlindUiEnabled,
+      _sermonModeEnabled,
+      _voiceInputAvailable,
+      widget.highlightService,
+      widget.offlineBibleCache,
+      widget.chapterFetcherOverride,
+      widget.verseSearchOverride,
+    );
+    if (_cachedBibleReaderWidget != null && _cachedBibleReaderKey == key) {
+      return _cachedBibleReaderWidget!;
+    }
+    _cachedBibleReaderKey = key;
+    return _cachedBibleReaderWidget = BibleReaderTab(
       generator: generator,
       uiLang: lang,
       bibleLang: bibleLang,
       bibleVersionsMap: bibleVersionsMap,
-      selectedVersionName:
-          selectedBibleVersion != "-" ? selectedBibleVersion : null,
+      selectedVersionName: effectiveSelectedVersion,
       ttsService: ttsService,
       ttsGender: gender,
       ttsSpeedMultiplier: _ttsSpeedMultiplier,
@@ -7259,29 +7314,11 @@ class _MyHomePageState extends State<MyHomePage> {
       highlightService: widget.highlightService ?? const BibleHighlightService(),
       offlineCache: widget.offlineBibleCache ?? const OfflineBibleCache(),
       chapterFetcherOverride: widget.chapterFetcherOverride,
-      verseSearchOverride: widget.verseSearchOverride != null
-          ? ({
-              required String query,
-              required String versionId,
-              required String lang,
-            }) => widget.verseSearchOverride!(query, versionId, lang)
-          : null,
-      onBibleLanguageChanged: (String newCode) {
-        if (newCode != bibleLang) {
-          _switchBibleLanguage(newCode);
-        }
-      },
-      onBibleVersionChanged: (String newVersion) {
-        if (newVersion != selectedBibleVersion) {
-          setState(() => selectedBibleVersion = newVersion);
-          unawaited(_savePreferredBibleVersion(bibleLang, newVersion));
-        }
-      },
-      onTtsGenderChanged: (String newGender) {
-        if (newGender != gender) {
-          setState(() => gender = newGender);
-        }
-      },
+      verseSearchOverride:
+          widget.verseSearchOverride != null ? _handleBibleVerseSearch : null,
+      onBibleLanguageChanged: _handleBibleLanguageChanged,
+      onBibleVersionChanged: _handleBibleVersionChanged,
+      onTtsGenderChanged: _handleTtsGenderChanged,
       onShareSelectedVerses: _shareFromBibleReader,
     );
   }
@@ -7535,19 +7572,27 @@ class _MyHomePageState extends State<MyHomePage> {
       children: [
         ExcludeFocus(
           excluding: _selectedTabIndex != _tabVerse,
-          child: _buildVerseTab(lang),
+          child: _visitedCreatorSteps.contains(_tabVerse)
+              ? _buildVerseTab(lang)
+              : const SizedBox.shrink(),
         ),
         ExcludeFocus(
           excluding: _selectedTabIndex != _tabBackground,
-          child: _buildBackgroundTab(lang),
+          child: _visitedCreatorSteps.contains(_tabBackground)
+              ? _buildBackgroundTab(lang)
+              : const SizedBox.shrink(),
         ),
         ExcludeFocus(
           excluding: _selectedTabIndex != _tabStyle,
-          child: _buildStyleTab(lang),
+          child: _visitedCreatorSteps.contains(_tabStyle)
+              ? _buildStyleTab(lang)
+              : const SizedBox.shrink(),
         ),
         ExcludeFocus(
           excluding: _selectedTabIndex != _tabAudio,
-          child: _buildAudioAndTextTab(lang),
+          child: _visitedCreatorSteps.contains(_tabAudio)
+              ? _buildAudioAndTextTab(lang)
+              : const SizedBox.shrink(),
         ),
       ],
     );
