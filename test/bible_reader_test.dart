@@ -892,6 +892,57 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Typography sheet syncs Dyslexia-mode font floor and exposes slider semantics',
+      (WidgetTester tester) async {
+        await tester.runAsync(() async {
+          await tester.pumpWidget(
+            MyApp(
+              ttsService: _FakeChapterTtsService(),
+              highlightService: _MemoryBibleHighlightService(),
+              offlineBibleCache: _MemoryOfflineBibleCache(),
+              chapterFetcherOverride: ({
+                required String bibleId,
+                required int bookNr,
+                required int chapter,
+                required String lang,
+              }) async => const {16: 'For God so loved the world.'},
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        });
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('bible_typography_button')));
+        await tester.pumpAndSettle();
+
+        final Slider initialSlider = tester.widget<Slider>(
+          find.byKey(const Key('bible_font_size_slider')),
+        );
+        expect(initialSlider.min, equals(BibleReaderTypography.minFontSize));
+        expect(
+          initialSlider.semanticFormatterCallback?.call(18.0),
+          equals('Text Size: 18 pt'),
+        );
+
+        await tester.tap(find.byKey(const Key('bible_dyslexia_mode_switch')));
+        await tester.pumpAndSettle();
+
+        final Slider dyslexiaSlider = tester.widget<Slider>(
+          find.byKey(const Key('bible_font_size_slider')),
+        );
+        expect(
+          dyslexiaSlider.min,
+          equals(BibleReaderTypography.minDyslexiaFontSize),
+        );
+        expect(dyslexiaSlider.value, equals(18.0));
+        final IconButton decreaseBtn = tester.widget<IconButton>(
+          find.byKey(const Key('bible_decrease_font_button')),
+        );
+        expect(decreaseBtn.onPressed, isNull);
+      },
+    );
   });
 }
 
