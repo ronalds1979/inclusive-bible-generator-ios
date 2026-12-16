@@ -39,3 +39,8 @@
 **Vulnerability:** `GetBibleAPI._getBoundedResponse()` (`lib/getbible_api.dart`) cancelled the stream subscription on oversized `Content-Length`, but still used `await for` inside `.timeout(timeout)` for chunked responses.
 **Learning:** In Dart, `Future.timeout()` around an `await for` stream loop throws `TimeoutException` to the caller without cancelling the underlying `StreamSubscription`, leaving stalled HTTP sockets/streams open in the background.
 **Prevention:** Use an explicit `StreamSubscription` + `Completer` in `_getBoundedResponse()` and cancel the subscription in `finally` whenever the stream does not finish normally.
+
+## 2026-12-16 - Unsanitized TTS Scripts/Utterances and Unchecked WAV File Symlinks in TtsService
+**Vulnerability:** `TtsService.buildSpokenScript()`, `generateAudio()`, and `speakUtterance()` (`lib/services/tts_service.dart`) passed unsanitized, unbounded text into narration/caption pipelines, while `_isValidAudioFile()`, `_deleteFileQuietly()`, and `generateAudio()` used `File.exists()`, `File.length()`, and `File.delete()` without `hasSymbolicLinkInLineage()`, `followLinks: false`, or an upper WAV byte bound.
+**Learning:** Sanitizing `Generator.generateTexts()` and `MediaExportService` left `TtsService` exposed to Bidi/control-char payloads and symlinked temp audio paths.
+**Prevention:** Enforce `Generator.sanitizeText()` with `maxVerseChars`/`maxReferenceChars`, `hasSymbolicLinkInLineage()`, `FileSystemEntity.type(..., followLinks: false)`, and `maxValidWavBytes` (`50 MB`) across `TtsService`.

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -18,6 +19,7 @@ import 'package:app/services/image_validation.dart';
 import 'package:app/services/media_export_service.dart';
 import 'package:app/services/offline_bible_cache.dart';
 import 'package:app/services/temp_file_cleanup.dart';
+import 'package:app/services/tts_service.dart';
 import 'package:app/services/voice_verse_service.dart';
 import 'package:app/widgets/verse_preview_card.dart';
 import 'package:app/widgets/youversion_auth_dialog.dart';
@@ -1096,6 +1098,75 @@ void main() {
         for (final StreamController<List<int>> c in controllers) {
           await c.close();
         }
+      }
+    },
+  );
+
+  test(
+    'TtsService sanitizes spoken scripts/utterances and rejects symlinked audio output dirs',
+    () async {
+      final String script = TtsService.buildSpokenScript(
+        verse: 'For God\u202E\x07 loved ${'a' * 5200}',
+        reference: 'John\u202E\x07 3:16',
+        lang: 'en',
+      );
+      expect(script.contains('\u202E'), isFalse);
+      expect(script.contains('\x07'), isFalse);
+      expect(script.length, lessThanOrEqualTo(Generator.maxVerseChars + 100));
+
+      final List<String> spokenTexts = <String>[];
+      const MethodChannel ttsChannel = MethodChannel('flutter_tts');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ttsChannel, (MethodCall call) async {
+            if (call.method == 'speak') {
+              spokenTexts.add('${call.arguments}');
+            }
+            return 1;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(ttsChannel, null);
+      });
+
+      final TtsService tts = TtsService(isIosOverride: false, isAndroidOverride: true);
+      final bool spoke = await tts.speakUtterance(
+        text: 'Grace\u202E\x07 and peace ${'x' * 5200}',
+        lang: 'en',
+        gender: 'Female',
+        configureVoice: false,
+      );
+      expect(spoke, isTrue);
+      expect(spokenTexts, hasLength(1));
+      expect(spokenTexts.first.contains('\u202E'), isFalse);
+      expect(spokenTexts.first.contains('\x07'), isFalse);
+      expect(spokenTexts.first.length, lessThanOrEqualTo(Generator.maxVerseChars));
+
+      final Directory tempDir = await Directory.systemTemp.createTemp(
+        'ibg_ios_tts_sec_',
+      );
+      try {
+        final Directory realDir = Directory('${tempDir.path}/real')..createSync();
+        final Link linkDir = Link('${tempDir.path}/linked');
+        try {
+          await linkDir.create(realDir.path);
+          final TtsService linkedTts = TtsService(
+            isIosOverride: true,
+            tempDirProvider: () async => Directory(linkDir.path),
+          );
+          expect(
+            await linkedTts.generateAudio(
+              verse: 'God is love',
+              reference: '1 John 4:8',
+              lang: 'en',
+              gender: 'Female',
+            ),
+            isNull,
+          );
+        } on FileSystemException {
+          // Symlink creation may require elevation on Windows without Developer Mode.
+        }
+      } finally {
+        await tempDir.delete(recursive: true);
       }
     },
   );
