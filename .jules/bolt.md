@@ -19,3 +19,7 @@
 ## 2026-12-15 - Memoize Offstage `BibleReaderTab` & Lazy-Mount Creator Step Tabs
 **Learning:** Even with `_creatorTabVisited` gating the Creator workspace, opening Share eagerly built all 4 Creator step tabs (`Verse`, `Background`, `Style`, `Audio & Text`) inside `IndexedStack` (including 34 `ResizeImage` background thumbnails and Style/Audio builders), and every `_MyHomePageState.setState()` in Creator mode recreated `BibleReaderTab` with 4 inline closures—forcing `didUpdateWidget` and full offstage `BibleReaderTab` rebuilds.
 **Action:** Memoize `BibleReaderTab` in `_buildBibleReaderWorkspace()` keyed by its input record with method tear-offs so `Element.updateChild` short-circuits in O(1), and track `_visitedCreatorSteps` so unvisited Creator tabs render `const SizedBox.shrink()` until first opened.
+
+## 2026-12-16 - Use `MediaQuery.disableAnimationsOf(context)` in `BibleReaderTabState.build()`
+**Learning:** Calling `MediaQuery.of(context).disableAnimations` inside `BibleReaderTabState.build()` subscribes `BibleReaderTabState` to the entire `MediaQueryData` (including `viewInsets`), causing 60–120Hz keyboard show/hide animations in Creator mode to rebuild the offstage `BibleReaderTab` and bypass `_buildBibleReaderWorkspace` memoization.
+**Action:** Use `MediaQuery.disableAnimationsOf(context)` instead of `MediaQuery.of(context).disableAnimations` in `BibleReaderTabState` so `BibleReaderTab` never subscribes to `viewInsets`, `size`, or `padding` changes.

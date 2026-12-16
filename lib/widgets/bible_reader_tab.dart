@@ -398,7 +398,7 @@ class BibleReaderTabState extends State<BibleReaderTab> {
     if (ctx == null || !mounted) return;
     Scrollable.ensureVisible(
       ctx,
-      duration: MediaQuery.of(context).disableAnimations
+      duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
@@ -2984,7 +2984,9 @@ class BibleReaderTabState extends State<BibleReaderTab> {
               ),
               Expanded(child: _buildChapterBody(context)),
               AnimatedSize(
-                duration: MediaQuery.of(context).disableAnimations
+                // ⚡ Bolt: Use MediaQuery.disableAnimationsOf(context) instead of MediaQuery.of(context)
+                // so keyboard viewInsets animations in Creator mode do not rebuild offstage BibleReaderTab.
+                duration: MediaQuery.disableAnimationsOf(context)
                     ? Duration.zero
                     : const Duration(milliseconds: 200),
                 curve: Curves.easeOutCubic,
